@@ -130,6 +130,21 @@
     margin-top:6px;opacity:.85;text-align:center;
   }
   #pal-hint:empty{display:none;}
+  /* 材料の下。設定で「あり」にしたときだけ出す */
+  #btn-planter{
+    margin-top:12px;
+    font-size:clamp(16px,2.4vh,22px);letter-spacing:.08em;font-weight:700;
+    padding:11px 24px;border-radius:15px;
+    background:#7CA856;color:#fff;
+    box-shadow:0 3px 0 #5C8540;
+  }
+  #btn-planter:active{transform:translateY(3px);box-shadow:0 1px 0 #5C8540;}
+  #btn-planter.running{background:#A79C86;box-shadow:0 3px 0 #857C6A;}
+  #tool.locked #btn-save,
+  #tool.locked #btn-clear,
+  #tool.locked #btn-gear,
+  #tool.locked .chip,
+  #tool.locked #name-line{opacity:.42;pointer-events:none;}
   /* 道具置き場に いま の なまえ を出す。押すと書き直せる */
   #name-line{
     margin:10px 0 2px;
@@ -167,6 +182,29 @@
 
   /* ---- 画面全体の演出レイヤー ---- */
   #fx{position:fixed;inset:0;z-index:40;pointer-events:none;}
+
+  /* ---- おとな用の ばんごう ---- */
+  #pass-dots{display:flex;gap:16px;margin:2px 0;}
+  #pass-dots i{
+    width:20px;height:20px;border-radius:50%;
+    background:transparent;box-shadow:inset 0 0 0 3px rgba(120,100,70,.38);
+    transition:background .12s ease;
+  }
+  #pass-dots i.on{background:var(--accent);box-shadow:inset 0 0 0 3px var(--accent);}
+  #pass-dots.ng{animation:passng .42s ease;}
+  @keyframes passng{
+    0%,100%{transform:translateX(0);} 20%{transform:translateX(-9px);}
+    45%{transform:translateX(8px);} 70%{transform:translateX(-5px);}
+  }
+  #keypad{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;}
+  #keypad button{
+    font-size:clamp(18px,2.8vh,26px);font-weight:700;
+    min-width:clamp(62px,9vh,84px);padding:clamp(8px,1.4vh,14px) 0;border-radius:14px;
+    background:#FFFFFF;color:var(--ink);
+    box-shadow:0 3px 0 rgba(120,100,70,.30);
+  }
+  #keypad button:active{transform:translateY(3px);box-shadow:0 1px 0 rgba(120,100,70,.30);}
+  #keypad button.sub{font-size:clamp(12px,1.8vh,16px);background:var(--linen-dark);}
 
   /* ---- おおいかぶさる画面 ---- */
   .screen{
@@ -293,6 +331,7 @@
     <div id="pal-sep"></div>
     <div id="pal-drops"></div>
     <div id="pal-hint"></div>
+    <button id="btn-planter" hidden>プランター</button>
     <div id="name-line"></div>
     <div id="buttons">
       <button id="btn-save"  class="btn-save">ほぞん</button>
@@ -329,6 +368,23 @@
   </div>
 </div>
 
+<!-- おとな用の ばんごう -->
+<div class="screen" id="passask" hidden>
+  <div class="panel">
+    <h2>おとなの かた へ</h2>
+    <div id="pass-dots"><i></i><i></i><i></i><i></i></div>
+    <div id="keypad">
+      <button data-k="1">1</button><button data-k="2">2</button><button data-k="3">3</button>
+      <button data-k="4">4</button><button data-k="5">5</button><button data-k="6">6</button>
+      <button data-k="7">7</button><button data-k="8">8</button><button data-k="9">9</button>
+      <button data-k="c" class="sub">やめる</button>
+      <button data-k="0">0</button>
+      <button data-k="x" class="sub">けす</button>
+    </div>
+    <p class="note">ばんごうを いれると せっていが ひらきます</p>
+  </div>
+</div>
+
 <!-- 設定 -->
 <div class="screen" id="settings" hidden>
   <div class="panel">
@@ -354,6 +410,12 @@
     <div class="setting">
       <span class="name">いしが われる</span>
       <div class="seg" data-key="crack">
+        <button data-v="1">あり</button><button data-v="0">なし</button>
+      </div>
+    </div>
+    <div class="setting">
+      <span class="name">プランター</span>
+      <div class="seg" data-key="planter">
         <button data-v="1">あり</button><button data-v="0">なし</button>
       </div>
     </div>
@@ -408,8 +470,12 @@ const CM_BOARD = 9.0;
 const CM = {
   big:   { kind:'circle', d:1.3 },
   small: { kind:'circle', d:1.0 },
-  drop:  { kind:'drop',   w:0.7, h:1.3 }
+  drop:  { kind:'drop',   w:0.7, h:1.3 },
+  // 4つ目：なまえを「すす」にしたときだけ出る。まんまるで つるつる
+  manju: { kind:'manju',  d:1.4 }
 };
+const MANJU_FONT = '"Yu Mincho","YuMincho","Hiragino Mincho ProN","MS Mincho","Noto Serif JP",serif';
+function manjuOn(){ return playerName === 'すす' || playerName === 'スス'; }
 
 /* ===================================================================
    小道具
@@ -427,16 +493,38 @@ const clamp = (v,a,b)=> v<a?a:(v>b?b:v);
 /* ===================================================================
    石のかたち（でこぼこ）
    =================================================================== */
+/* 石ひとつごとに、でこぼこの出かたと「欠け」をふり直す。
+   最後に平均をそろえるので、ごつごつ具合が変わっても大きさは変わらない。 */
 function wobble(seed, amp){
-  const rng = mulberry32(seed);
+  const rng = mulberry32(seed>>>0);
   const terms = [];
-  const ks = [5,8,12], ws = [1, 0.62, 0.38];
-  for(let i=0;i<3;i++) terms.push({k:ks[i], a:amp*ws[i], p:rng()*Math.PI*2});
-  return function(u){
-    let s=0;
+  const nT = 3 + (rng() < 0.45 ? 1 : 0);          // うねりは 3〜4 すじ
+  let k = 3 + Math.floor(rng()*3);                // ゆるい うねりから
+  for(let i=0;i<nT;i++){
+    terms.push({ k:k, a: amp*(0.5+rng()*0.8)/(1+i*0.5), p: rng()*Math.PI*2 });
+    k += 2 + Math.floor(rng()*4);                 // だんだん 細かく
+  }
+  // 欠け：まれに0か所、ふつう1か所、ときどき2か所
+  const chips = [];
+  const nc = rng()<0.20 ? 0 : (rng()<0.72 ? 1 : 2);
+  for(let i=0;i<nc;i++){
+    chips.push({ u: rng(), w: 0.035+rng()*0.070, d: amp*(1.5+rng()*2.4) });
+  }
+  const f = function(u){
+    let s = 0;
     for(const t of terms) s += t.a*Math.sin(u*Math.PI*2*t.k + t.p);
-    return 1+s;
+    for(const c of chips){
+      let du = u - c.u; du -= Math.round(du);      // わっかの上での近さ
+      s -= c.d*Math.exp(-(du*du)/(2*c.w*c.w));
+    }
+    // 外へのふくらみだけ頭を押さえる（石が大きく見えないように）。
+    // 内へのへこみ＝欠けは深いまま残す。
+    return 1 + Math.max(-3.2*amp, Math.min(1.15*amp, s));
   };
+  let m = 0; const N = 256;
+  for(let i=0;i<N;i++) m += f(i/N);
+  m /= N;                                          // 平均の半径を そろえる
+  return function(u){ return f(u)/m; };
 }
 
 function circlePoints(R, seed){
@@ -497,6 +585,13 @@ function geom(type, seed, pxPerCm){
   if(d.kind === 'circle'){
     R = d.d/2*pxPerCm;
     pts = circlePoints(R, seed);
+  }else if(d.kind === 'manju'){
+    R = d.d/2*pxPerCm;
+    pts = [];
+    for(let i=0;i<96;i++){                 // でこぼこ なしの まんまる
+      const a = i/96*Math.PI*2;
+      pts.push([Math.cos(a)*R, Math.sin(a)*R]);
+    }
   }else{
     const W = d.w*pxPerCm, H = d.h*pxPerCm;
     R = H/2;
@@ -513,7 +608,87 @@ function geom(type, seed, pxPerCm){
 /* ===================================================================
    石を描く
    =================================================================== */
+/* ピンクの まんじゅう。まんまる・つるつる・漢字入り */
+function drawManju(ctx, seed, rot, cx, cy, pxPerCm, lift){
+  const g = geom('manju', seed, pxPerCm);
+  const R = g.R;
+  ctx.save();
+  ctx.translate(cx, cy);
+
+  // 影
+  const layers = 5;
+  for(let i=layers;i>=1;i--){
+    const sc = 1 + 0.006*i*(lift?1.8:1);
+    ctx.save();
+    ctx.translate(0, R*0.045*i*(lift?2.4:1));
+    ctx.scale(sc,sc);
+    ctx.fillStyle = 'rgba(78,64,44,'+(lift?0.045:0.034)+')';
+    ctx.fill(g.path);
+    ctx.restore();
+  }
+  ctx.rotate(rot);
+
+  // 生地
+  const grad = ctx.createRadialGradient(-R*0.30,-R*0.34, R*0.05, 0, 0, R*1.08);
+  grad.addColorStop(0,   '#FFD2E0');
+  grad.addColorStop(0.42,'#F8A8C4');
+  grad.addColorStop(0.80,'#EE8AAE');
+  grad.addColorStop(1,   '#D4708F');
+  ctx.fillStyle = grad;
+  ctx.fill(g.path);
+
+  ctx.save();
+  ctx.clip(g.path);
+  // つるっとした ひかり
+  const sp = ctx.createRadialGradient(-R*0.33,-R*0.40,0, -R*0.33,-R*0.40, R*0.78);
+  sp.addColorStop(0,  'rgba(255,255,255,0.80)');
+  sp.addColorStop(0.5,'rgba(255,255,255,0.22)');
+  sp.addColorStop(1,  'rgba(255,255,255,0)');
+  ctx.fillStyle = sp;
+  ctx.fillRect(-R*2.2,-R*2.2,R*4.4,R*4.4);
+  // 細い てかり
+  ctx.save();
+  ctx.rotate(-0.55);
+  ctx.globalAlpha = 0.55;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.beginPath();
+  ctx.ellipse(-R*0.34, -R*0.46, R*0.30, R*0.105, 0, 0, Math.PI*2);
+  ctx.fill();
+  ctx.restore();
+  // 下のはねかえり
+  const rf = ctx.createRadialGradient(R*0.22,R*0.52,0, R*0.22,R*0.52, R*0.72);
+  rf.addColorStop(0,'rgba(255,214,228,0.60)');
+  rf.addColorStop(1,'rgba(255,214,228,0)');
+  ctx.fillStyle = rf;
+  ctx.fillRect(-R*2.2,-R*2.2,R*4.4,R*4.4);
+
+  // 焼き印「別班」
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  let fs = R*0.74;
+  ctx.font = 'bold ' + fs + 'px ' + MANJU_FONT;
+  const w = ctx.measureText('別班').width || R;
+  const k = (R*1.34)/w;
+  ctx.save();
+  ctx.scale(k, k);
+  ctx.fillStyle = 'rgba(255,255,255,0.40)';            // 押された ふちの ひかり
+  ctx.fillText('別班', 0, -R*0.035/k);
+  ctx.fillStyle = '#8E2F2A';
+  ctx.fillText('別班', 0, 0);
+  ctx.restore();
+  ctx.restore();
+
+  // ふち
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = Math.max(1.3, R*0.050);
+  ctx.strokeStyle = '#A8536E';
+  ctx.stroke(g.path);
+
+  ctx.restore();
+}
+
 function drawStone(ctx, type, seed, rot, cx, cy, pxPerCm, lift){
+  if(type === 'manju'){ drawManju(ctx, seed, rot, cx, cy, pxPerCm, lift); return; }
   const g = geom(type, seed, pxPerCm);
   const R = g.R;
   ctx.save();
@@ -666,6 +841,46 @@ const Audio_ = {
       r.o.stop(t+0.14); r.lfo.stop(t+0.14);
     }catch(e){}
   },
+  /* 雨：ノイズを こして ずっと鳴らす */
+  rain:null,
+  startRain(){
+    this.init();
+    if(!this.ctx || !S.se || this.rain) return;
+    const t = this.ctx.currentTime;
+    const n = Math.floor(this.ctx.sampleRate*2);
+    const buf = this.ctx.createBuffer(1, n, this.ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for(let i=0;i<n;i++) d[i] = Math.random()*2-1;
+    const src = this.ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+    const hp = this.ctx.createBiquadFilter(); hp.type='highpass'; hp.frequency.value=420;
+    const lp = this.ctx.createBiquadFilter(); lp.type='lowpass';  lp.frequency.value=2100; lp.Q.value=0.4;
+    const g  = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.075, t+1.8);
+    src.connect(hp); hp.connect(lp); lp.connect(g); g.connect(this.seGain);
+    src.start(t);
+    this.rain = {src:src, g:g};
+  },
+  fadeRain(to, sec){
+    if(!this.rain) return;
+    const t = this.ctx.currentTime, g = this.rain.g;
+    g.gain.cancelScheduledValues(t);
+    g.gain.setValueAtTime(g.gain.value, t);
+    g.gain.linearRampToValueAtTime(Math.max(0.0001, to), t+Math.max(0.05, sec));
+  },
+  stopRain(){
+    if(!this.rain) return;
+    const r = this.rain; this.rain = null;
+    try{
+      const t = this.ctx.currentTime;
+      r.g.gain.cancelScheduledValues(t);
+      r.g.gain.setValueAtTime(r.g.gain.value, t);
+      r.g.gain.linearRampToValueAtTime(0.0001, t+0.4);
+      r.src.stop(t+0.5);
+    }catch(e){}
+  },
+  seSprout(){ this.tone(880, 0.22, 'sine', 0.10, 1320); },
+
   seSmash(){
     this.init();
     if(!this.ctx || !S.se) return;
@@ -760,16 +975,18 @@ const Audio_ = {
 /* ===================================================================
    設定・保存データ
    =================================================================== */
-const S = { bgm:true, se:true, star:1, droprot:true, crack:true };
+const S = { bgm:true, se:true, star:1, droprot:true, crack:true, planter:false };
 let stones = [];
-let nextSeed = 1;
+function newSeed(){ return ((Math.random()*0x7FFFFFF0)|0) + 1; }
 let playerName = '';   // いんさつ した えの したに 出す なまえ
 
 function lastName(){
   try{ return localStorage.getItem('ishi.name') || ''; }catch(e){ return ''; }
 }
 function setPlayerName(v){
+  const was = manjuOn();
   playerName = (v||'').replace(/\s+/g,' ').trim().slice(0,12);
+  if(manjuOn() !== was && L.boardSize){ buildPalette(); drawBoard(); }
   nameLine.textContent = playerName ? 'なまえ：' + playerName : 'なまえを かく';
   nameLine.classList.toggle('empty', !playerName);
   if(playerName){ try{ localStorage.setItem('ishi.name', playerName); }catch(e){} }
@@ -795,6 +1012,7 @@ function loadAll(){
       S.bgm = !!s.bgm; S.se = !!s.se; S.star = (s.star|0);
       S.droprot = (s.droprot === undefined) ? true : !!s.droprot;
       S.crack   = (s.crack   === undefined) ? true : !!s.crack;
+      S.planter = (s.planter === true);            // 既定は なし
     }
   }catch(e){}
   // 前の版が置いていった石が残っていたら片付ける
@@ -820,6 +1038,7 @@ const circlesEl = document.getElementById('pal-circles');
 const dropsEl   = document.getElementById('pal-drops');
 const hintEl    = document.getElementById('pal-hint');
 const nameLine  = document.getElementById('name-line');
+const planterBtn= document.getElementById('btn-planter');
 const nameInput = document.getElementById('name-input');
 const shineEl   = document.getElementById('shine');
 const HIT_O     = 240;   // 当たり判定キャンバスの中心までの寄せ幅
@@ -902,11 +1121,15 @@ function layout(){
 
 function buildPalette(){
   const inner = L.toolW - 20;
-  const availH = L.toolH - 34 /*みだし*/ - 206 /*ボタン*/ - 20;
+  // 石が3つ並ぶ段は、設定の歯車と ぶつからないよう 下げる
+  const extra = (S.planter ? 58 : 0) + (manjuOn() ? 34 : 0);
+  const availH = L.toolH - 34 /*みだし*/ - 206 /*ボタン*/ - 20 - extra;
   const turnMode = !!S.droprot;                  // まわす＝しずくは1つだけ
+  const manju = manjuOn();                       // 4つ目の石が 出ているか
+  circlesEl.style.marginTop = manju ? '34px' : '';
 
-  const maxDim = CM.drop.h * L.pxPerCm;          // 一番大きい差し渡し
-  const cols = turnMode ? 2 : 3;
+  const maxDim = Math.max(CM.drop.h, manju ? CM.manju.d : 0) * L.pxPerCm;
+  const cols = manju ? 3 : (turnMode ? 2 : 3);
   const rows = turnMode ? 2 : 4;                 // 丸の段＋しずくの段／丸の段＋方位盤3段
   const cellW = Math.floor(inner/cols);
   const cellH = Math.floor(availH/rows);
@@ -943,6 +1166,7 @@ function buildPalette(){
 
   makeChip('big',   0, circlesEl);
   makeChip('small', 0, circlesEl);
+  if(manju) makeChip('manju', 0, circlesEl);
 
   if(turnMode){
     dropsEl.style.gridTemplateColumns = '1fr';
@@ -970,6 +1194,15 @@ function buildPalette(){
 function drawBoard(){
   const s = L.boardSize;
   bctx.clearRect(0,0,s,s);
+  if(planter && planter.base){
+    // プランターの間は、石は焼いておいた1枚の絵。その上に苔だけ描く
+    bctx.save();
+    bctx.globalAlpha = 1;
+    bctx.drawImage(planter.base, 0, 0, s, s);
+    drawMoss(bctx);
+    bctx.restore();
+    return;
+  }
   for(const st of stones){
     if(drag && drag.stone === st) continue;
     if(st.a){
@@ -1388,6 +1621,683 @@ function shatterDrag(){
   startLoop();
 }
 
+/* ===================================================================
+   プランター：種まき → 雨 → 蔦（石に巻きつく） → 苔 → 虫（石をよける）
+   ぜんぶ終わると、また石をならべるモードに戻る。
+   =================================================================== */
+const PL = {
+  SEED0:   0.30, SEEDSPAN: 1.30,   // 種が ぱらぱら 落ちてくる
+  RAIN_IN: 1.10, RAIN_OUT: 11.0, RAIN_GONE: 13.2,
+  VINE:    2.20,                   // 蔦が のびはじめる
+  MOSS:    3.60,                   // 苔が 生えはじめる
+  SPROUT:  5.20,                   // 石から 草花が 出はじめる
+  BUG:     6.40,                   // 虫が 出てくる
+  LIGHT:  13.00,                   // だんだん 明るく もどる
+  FADE:   19.60, END: 21.90        // できあがりを しばらく 見せてから 消える
+};
+
+/* 草の種類。葉のかたちと色をかえて「いろいろ生えてきた」ようにする */
+const SPECIES = [
+  { leaf:'point',  col:'#6FB255', dark:'#3F7A32', flower:null      },
+  { leaf:'heart',  col:'#79BA5E', dark:'#4A8438', flower:'#F3AECB' },
+  { leaf:'fern',   col:'#56A061', dark:'#357045', flower:null      },
+  { leaf:'clover', col:'#8CC464', dark:'#55913F', flower:'#FFF0A6' },
+  { leaf:'point',  col:'#9CC457', dark:'#6B9238', flower:'#FFDE7C' },
+  { leaf:'round',  col:'#63AC6F', dark:'#3E7D4E', flower:'#D8C6F0' }
+];
+const MOSSCOL = ['#7FB04E','#6FA350','#89BC5C','#5F9A4A','#94C268'];
+const BUGCOL  = '#4A3A28';
+
+let planter = null;
+const ramp = function(t,a,b){ return t<=a ? 0 : (t>=b ? 1 : (t-a)/(b-a)); };
+
+/* --- 石のかたちを「角度ごとの半径」で持つ（蔦と虫が使う） --- */
+function stoneShape(st){
+  const g = geom(st.t, st.s, L.pxPerCm);
+  const N = 64, rr = new Float64Array(N); rr.fill(-1);
+  for(const q of g.pts){
+    let a = Math.atan2(q[1], q[0]); if(a < 0) a += Math.PI*2;
+    const i = Math.min(N-1, Math.floor(a/(Math.PI*2)*N));
+    const r = Math.hypot(q[0], q[1]);
+    if(r > rr[i]) rr[i] = r;
+  }
+  for(let pass=0; pass<N; pass++){          // 点の来なかった角度は となりから埋める
+    let holes = 0;
+    for(let i=0;i<N;i++){
+      if(rr[i] >= 0) continue;
+      const a = rr[(i-1+N)%N], b = rr[(i+1)%N];
+      if(a>=0 && b>=0) rr[i] = (a+b)/2;
+      else if(a>=0) rr[i] = a;
+      else if(b>=0) rr[i] = b;
+      else holes++;
+    }
+    if(!holes) break;
+  }
+  return { st:st, g:g, N:N, rr:rr, rot:st.r, moss:[],
+           cx: st.x*L.boardSize, cy: st.y*L.boardSize, max: g.radius };
+}
+function localR(sh, a){
+  let t = a % (Math.PI*2); if(t < 0) t += Math.PI*2;
+  const f = t/(Math.PI*2)*sh.N, i = Math.floor(f), k = f - i;
+  const r0 = sh.rr[i % sh.N], r1 = sh.rr[(i+1) % sh.N];
+  return r0 + (r1-r0)*k;
+}
+function shapeR(sh, th){ return localR(sh, th - sh.rot); }       // 世界の角度で
+function insideStone(sh, x, y, pad){
+  const dx = x-sh.cx, dy = y-sh.cy, d = Math.hypot(dx,dy);
+  pad = pad || 0;
+  if(d > sh.max + pad) return false;
+  if(d < 1) return true;
+  return d < shapeR(sh, Math.atan2(dy,dx)) + pad;
+}
+function blocked(pl, x, y, pad){
+  for(const sh of pl.shapes) if(insideStone(sh, x, y, pad)) return true;
+  return false;
+}
+
+/* --- はじめる --- */
+function startPlanter(){
+  if(planter || !started) return;
+  if(document.querySelector('.screen:not([hidden])')) return;
+  const bs = L.boardSize, ppc = L.pxPerCm;
+  const rng = mulberry32(((Math.random()*1e9)|0) >>> 0);
+  const shapes = stones.map(stoneShape);
+
+  // 石をいったん1枚の絵にしておく（毎こま 石を描き直さないため）
+  const dpr = Math.min(window.devicePixelRatio||1, 3);
+  const base = document.createElement('canvas');
+  base.width = Math.round(bs*dpr); base.height = Math.round(bs*dpr);
+  const bx = base.getContext('2d');
+  bx.setTransform(dpr,0,0,dpr,0,0);
+  for(const st of stones) drawStone(bx, st.t, st.s, st.r, st.x*bs, st.y*bs, ppc, false);
+
+  const pl = { t:0, rng:rng, shapes:shapes, base:base, bs:bs, ppc:ppc,
+               seeds:[], vines:[], sprouts:[], bugs:[], drops:[], ripples:[],
+               fade:1, rainOff:false, chimes:0 };
+
+  // 種：石のないところへ ばらまく
+  const want = 5 + Math.floor(rng()*3);
+  for(let tries=0; tries<700 && pl.seeds.length<want; tries++){
+    // 半分は 石のそばに まく（蔦が すぐ巻きつけるように）
+    let x, y;
+    if(shapes.length && pl.seeds.length < want*0.6 && tries < 400){
+      const sh = shapes[Math.floor(rng()*shapes.length)];
+      const a  = rng()*Math.PI*2, d = sh.max + ppc*(0.30+rng()*0.55);
+      x = sh.cx + Math.cos(a)*d; y = sh.cy + Math.sin(a)*d;
+      if(x < bs*0.05 || y < bs*0.05 || x > bs*0.95 || y > bs*0.95) continue;
+    }else{
+      x = bs*(0.07+rng()*0.86); y = bs*(0.07+rng()*0.86);
+    }
+    if(blocked(pl, x, y, ppc*0.22)) continue;
+    let near = false;
+    for(const sd of pl.seeds) if(Math.hypot(sd.x-x, sd.y-y) < bs*0.14) near = true;
+    if(near) continue;
+    pl.seeds.push({ x:x, y:y, sp: Math.floor(rng()*SPECIES.length),
+                    at: PL.SEED0 + rng()*PL.SEEDSPAN,
+                    vineAt: PL.VINE + rng()*1.8, sprouted:false,
+                    r: ppc*(0.055+rng()*0.030) });
+  }
+
+  // 苔：石ごとに 2〜4 か所
+  for(const sh of shapes){
+    const n = 2 + Math.floor(rng()*2);
+    for(let i=0;i<n;i++){
+      const a  = rng()*Math.PI*2;
+      const rr = localR(sh, a);
+      const rho = (0.20 + rng()*0.74)*rr;
+      const sz = sh.max*(0.17+rng()*0.15);
+      const blobs = [];
+      const nb = 7 + Math.floor(rng()*7);
+      for(let b=0;b<nb;b++){
+        const ba = rng()*Math.PI*2, bd = Math.pow(rng(), 0.55)*sz;
+        blobs.push([Math.cos(ba)*bd, Math.sin(ba)*bd, sz*(0.24+rng()*0.26)]);
+      }
+      const tufts = [];
+      for(let b=0;b<8;b++){
+        const ba = rng()*Math.PI*2, bd = sz*(0.55+rng()*0.5);
+        tufts.push([Math.cos(ba)*bd, Math.sin(ba)*bd, ba, sz*(0.18+rng()*0.2)]);
+      }
+      sh.moss.push({ x: Math.cos(a)*rho, y: Math.sin(a)*rho,
+                     blobs:blobs, tufts:tufts, k:0,
+                     at: PL.MOSS + rng()*4.2, spd: 0.20+rng()*0.22,
+                     col: MOSSCOL[Math.floor(rng()*MOSSCOL.length)] });
+    }
+  }
+
+  // 石から出る 草花
+  for(const sh of shapes){
+    const n = 1 + Math.floor(rng()*2);
+    for(let i=0;i<n;i++){
+      let a = 0;
+      for(let k=0;k<24;k++){ a = rng()*Math.PI*2; if(Math.sin(a + sh.rot) < 0.30) break; }
+      const rr = localR(sh, a);
+      const wx = sh.cx + Math.cos(a+sh.rot)*rr*0.96;
+      const wy = sh.cy + Math.sin(a+sh.rot)*rr*0.96;
+      const out = a + sh.rot;
+      // 外向きと 上向きを まぜる（上に のびる感じに）
+      const dx = Math.cos(out)*0.55, dy = Math.sin(out)*0.55 - 0.85;
+      pl.sprouts.push({ x:wx, y:wy, dir: Math.atan2(dy,dx),
+                        sp: Math.floor(rng()*SPECIES.length),
+                        len: ppc*(0.34+rng()*0.40), curl: (rng()-0.5)*0.9,
+                        at: PL.SPROUT + rng()*4.6, k:0, spd: 0.55+rng()*0.4,
+                        leaves: 2 + Math.floor(rng()*3) });
+    }
+  }
+
+  // 虫たち：石のない所に置く
+  const nb = 11 + Math.floor(rng()*6);
+  for(let i=0;i<nb && pl.bugs.length<nb; i++){
+    let x=0, y=0, ok=false;
+    for(let k=0;k<60 && !ok;k++){
+      x = bs*(0.06+rng()*0.88); y = bs*(0.06+rng()*0.88);
+      ok = !blocked(pl, x, y, ppc*0.30);
+    }
+    if(!ok) continue;
+    const r = rng();
+    const kind = r < 0.74 ? 'ant' : (r < 0.88 ? 'dango' : 'tento');
+    pl.bugs.push({ kind:kind, x:x, y:y, a: rng()*Math.PI*2,
+                   sz: ppc*(kind==='ant' ? 0.36+rng()*0.12 : (kind==='dango' ? 0.30+rng()*0.08 : 0.26+rng()*0.06)),
+                   v:  ppc*(kind==='ant' ? 0.9+rng()*0.7 : (kind==='dango' ? 0.34+rng()*0.2 : 0.5+rng()*0.3)),
+                   ph: rng()*9, at: PL.BUG + rng()*4.0,
+                   dots: [rng(), rng(), rng(), rng()] });
+  }
+
+  planter = pl;
+  toolEl.classList.add('locked');
+  planterBtn.textContent = 'おしまい';
+  planterBtn.classList.add('running');
+  Audio_.init(); Audio_.resume(); Audio_.startRain();
+  startLoop();
+}
+
+function endPlanter(){
+  if(!planter) return;
+  planter = null;
+  Audio_.stopRain();
+  toolEl.classList.remove('locked');
+  planterBtn.textContent = 'プランター';
+  planterBtn.classList.remove('running');
+  drawBoard();
+}
+function skipPlanter(){
+  if(!planter) return;
+  if(planter.t < PL.FADE) planter.t = PL.FADE;
+  Audio_.fadeRain(0, 0.6);
+}
+
+/* --- 蔦 --- */
+function newVine(pl, x, y, dir, sp, gen){
+  return { pts: [[x,y]], x:x, y:y, a:dir, sp:sp, gen:gen,
+           step: Math.max(3.0, pl.ppc*0.055), acc:0,
+           speed: pl.ppc*(0.62+pl.rng()*0.40),
+           w: pl.ppc*(0.055+pl.rng()*0.022)*(gen?0.7:1),
+           wrap:null, len:0, maxLen: pl.ppc*(2.2+pl.rng()*3.4)*(gen?0.55:1),
+           wig: pl.rng()*6.28, wigK: 0.6+pl.rng()*1.1, shy:0,
+           leaves: [], nextLeaf: pl.ppc*(0.22+pl.rng()*0.14),
+           nextBranch: pl.ppc*(1.7+pl.rng()*2.0), dead:false };
+}
+function growVine(pl, v, dt){
+  if(v.dead) return;
+  v.acc += v.speed*dt;
+  let guard = 0;
+  while(v.acc >= v.step && !v.dead && guard++ < 40){
+    v.acc -= v.step;
+    stepVine(pl, v);
+  }
+}
+function stepVine(pl, v){
+  let nx, ny;
+  if(v.wrap){
+    const w = v.wrap, sh = w.sh;
+    const r0 = shapeR(sh, w.th) + w.off;
+    w.th += w.sign*(v.step/Math.max(6, r0));
+    w.trav += v.step;
+    const r = shapeR(sh, w.th) + w.off;
+    nx = sh.cx + Math.cos(w.th)*r;
+    ny = sh.cy + Math.sin(w.th)*r;
+    if(w.trav >= w.goal){
+      v.a = w.th + w.sign*Math.PI/2;
+      v.wrap = null;
+      v.shy = v.len + pl.ppc*1.1;      // 離れたては 少しのあいだ よそへ
+    }
+  }else{
+    v.wig += v.step*0.012;
+    v.a += Math.sin(v.wig*v.wigK)*0.075 + (pl.rng()-0.5)*0.035;
+    // つるは 支えをさがす：近くの石のほうへ だんだん向きをかえる
+    if(v.len > v.shy){
+      let best = null, bd = 1e9;
+      for(const sh of pl.shapes){
+        const d = Math.hypot(sh.cx - v.x, sh.cy - v.y) - sh.max;
+        if(d < bd){ bd = d; best = sh; }
+      }
+      const reach = pl.ppc*3.2;
+      if(best && bd < reach){
+        let da = Math.atan2(best.cy - v.y, best.cx - v.x) - v.a;
+        while(da >  Math.PI) da -= Math.PI*2;
+        while(da < -Math.PI) da += Math.PI*2;
+        v.a += da*0.075*(1 - Math.max(0,bd)/reach);
+      }
+    }
+    nx = v.x + Math.cos(v.a)*v.step;
+    ny = v.y + Math.sin(v.a)*v.step;
+    // 板のそとへ出そうなら 向きをかえす
+    const m = v.w*2;
+    if(nx < m || nx > pl.bs-m){ v.a = Math.PI - v.a; nx = v.x + Math.cos(v.a)*v.step; }
+    if(ny < m || ny > pl.bs-m){ v.a = -v.a;          ny = v.y + Math.sin(v.a)*v.step; }
+    // 石にあたったら 巻きつく
+    for(const sh of pl.shapes){
+      const off = v.w*0.9;
+      if(!insideStone(sh, nx, ny, off)) continue;
+      const th = Math.atan2(v.y - sh.cy, v.x - sh.cx);
+      const cross = Math.cos(th)*Math.sin(v.a) - Math.sin(th)*Math.cos(v.a);
+      const sign = cross >= 0 ? 1 : -1;
+      const r = shapeR(sh, th) + off;
+      v.wrap = { sh:sh, th:th, sign:sign, off:off, trav:0,
+                 goal: 2*Math.PI*r*(0.55 + pl.rng()*1.25) };
+      nx = sh.cx + Math.cos(th)*r;
+      ny = sh.cy + Math.sin(th)*r;
+      break;
+    }
+  }
+  v.x = nx; v.y = ny;
+  v.pts.push([nx, ny]);
+  v.len += v.step;
+
+  if(v.len >= v.nextLeaf){
+    v.nextLeaf = v.len + pl.ppc*(0.21+pl.rng()*0.15);
+    const sp = SPECIES[v.sp];
+    v.leaves.push({ i: v.pts.length-1, side: (v.leaves.length % 2) ? 1 : -1,
+                    sz: pl.ppc*(0.13+pl.rng()*0.09), k:0,
+                    fl: (sp.flower && pl.rng() < 0.22) ? 1 : 0 });
+  }
+  if(v.len >= v.nextBranch && v.gen < 2 && pl.vines.length < 16){
+    v.nextBranch = v.len + pl.ppc*(1.1+pl.rng()*1.6);
+    const da = (pl.rng() < 0.5 ? -1 : 1)*(0.6+pl.rng()*0.6);
+    pl.vines.push(newVine(pl, v.x, v.y, v.a + da, v.sp, v.gen+1));
+  }
+  if(v.len >= v.maxLen) v.dead = true;
+}
+
+/* --- 1こま すすめる --- */
+function stepPlanter(dt){
+  const pl = planter; if(!pl) return;
+  pl.t += dt;
+  const t = pl.t;
+  pl.fade = 1 - ramp(t, PL.FADE, PL.END);
+  if(t >= PL.END){ endPlanter(); return; }
+  if(!pl.rainOff && t >= PL.RAIN_OUT){ pl.rainOff = true; Audio_.fadeRain(0, PL.RAIN_GONE-PL.RAIN_OUT); }
+
+  // 種が芽を出す
+  for(const sd of pl.seeds){
+    if(sd.sprouted || t < sd.vineAt) continue;
+    sd.sprouted = true;
+    const n = 1 + (pl.rng() < 0.45 ? 1 : 0);
+    for(let i=0;i<n;i++){
+      pl.vines.push(newVine(pl, sd.x, sd.y, pl.rng()*Math.PI*2, sd.sp, 0));
+    }
+    if(pl.chimes < 5){ pl.chimes++; Audio_.seSprout(); }
+  }
+  for(const v of pl.vines) growVine(pl, v, dt);
+  for(const v of pl.vines) for(const lf of v.leaves) if(lf.k < 1) lf.k = Math.min(1, lf.k + dt*2.2);
+
+  // 苔
+  for(const sh of pl.shapes){
+    for(const m of sh.moss){
+      if(t >= m.at && m.k < 1) m.k = Math.min(1, m.k + dt*m.spd);
+    }
+  }
+  // 石から出る草花
+  for(const sp of pl.sprouts){
+    if(t >= sp.at && sp.k < 1) sp.k = Math.min(1, sp.k + dt*sp.spd);
+  }
+  // 虫
+  for(const b of pl.bugs) stepBug(pl, b, dt);
+
+  // 雨つぶ
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const rain = ramp(t, PL.RAIN_IN, PL.RAIN_IN+0.9)*(1 - ramp(t, PL.RAIN_OUT, PL.RAIN_GONE));
+  const want = Math.round(170*rain);
+  while(pl.drops.length < want){
+    pl.drops.push({ x: pl.rng()*vw, y: pl.rng()*vh,
+                    len: 16+pl.rng()*26, v: 900+pl.rng()*700 });
+  }
+  while(pl.drops.length > want) pl.drops.pop();
+  for(const d of pl.drops){
+    d.y += d.v*dt; d.x -= d.v*dt*0.17;
+    if(d.y > vh+20 || d.x < -30){ d.y = -20-pl.rng()*120; d.x = pl.rng()*(vw+120); }
+  }
+  // 板にあたった しずくの わ
+  if(rain > 0.05 && pl.rng() < rain*dt*26){
+    pl.ripples.push({ x: pl.rng()*pl.bs, y: pl.rng()*pl.bs, t:0,
+                      max: pl.ppc*(0.22+pl.rng()*0.26) });
+  }
+  for(let i=pl.ripples.length-1;i>=0;i--){
+    const r = pl.ripples[i]; r.t += dt;
+    if(r.t > 0.75) pl.ripples.splice(i,1);
+  }
+  pl.rain = rain;
+}
+
+function stepBug(pl, b, dt){
+  if(pl.t < b.at) return;
+  b.ph += dt;
+  const look = Math.max(b.sz*1.1, b.v*dt*7);
+  const offs = [0, 0.3,-0.3, 0.7,-0.7, 1.2,-1.2, 1.9,-1.9, 2.7,-2.7, Math.PI];
+  let pick = null;
+  for(const o of offs){
+    const na = b.a + o + (o===0 ? (pl.rng()-0.5)*2.0*dt : 0);
+    const nx = b.x + Math.cos(na)*look, ny = b.y + Math.sin(na)*look;
+    if(nx < b.sz || ny < b.sz || nx > pl.bs-b.sz || ny > pl.bs-b.sz) continue;
+    if(blocked(pl, nx, ny, b.sz*0.62)) continue;
+    pick = o; break;
+  }
+  if(pick === null){ b.a += 2.4*dt; return; }           // 行き止まり：その場で まわる
+  const lim = 7*dt;
+  b.a += Math.max(-lim, Math.min(lim, pick)) + (pl.rng()-0.5)*1.4*dt;
+  const nx = b.x + Math.cos(b.a)*b.v*dt, ny = b.y + Math.sin(b.a)*b.v*dt;
+  if(nx < b.sz*0.6 || ny < b.sz*0.6 || nx > pl.bs-b.sz*0.6 || ny > pl.bs-b.sz*0.6) return;
+  if(blocked(pl, nx, ny, b.sz*0.55)) return;            // 石には のらない
+  b.x = nx; b.y = ny;
+}
+
+/* --- 苔は板（石の絵）の上に描く --- */
+function drawMoss(ctx){
+  const pl = planter; if(!pl) return;
+  for(const sh of pl.shapes){
+    let any = false;
+    for(const m of sh.moss) if(m.k > 0){ any = true; break; }
+    if(!any) continue;
+    ctx.save();
+    ctx.translate(sh.cx, sh.cy);
+    ctx.rotate(sh.rot);
+    ctx.clip(sh.g.path);
+    for(const m of sh.moss){
+      if(m.k <= 0) continue;
+      ctx.globalAlpha = pl.fade*(0.40+0.52*m.k);
+      ctx.fillStyle = m.col;
+      for(const b of m.blobs){
+        const r = b[2]*m.k;
+        if(r < 0.5) continue;
+        ctx.beginPath();
+        ctx.arc(m.x+b[0]*m.k, m.y+b[1]*m.k, r, 0, Math.PI*2);
+        ctx.fill();
+      }
+      // けば立ち
+      ctx.globalAlpha = pl.fade*0.6*m.k;
+      ctx.strokeStyle = m.col;
+      ctx.lineWidth = Math.max(1, m.blobs[0][2]*0.22);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      for(const f of m.tufts){
+        const x = m.x+f[0]*m.k, y = m.y+f[1]*m.k, l = f[3]*m.k;
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + Math.cos(f[2])*l, y + Math.sin(f[2])*l);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+}
+
+/* --- 葉っぱ：原点から +x の向きに --- */
+function drawLeaf(ctx, kind, sz, sp){
+  ctx.fillStyle = sp.col;
+  ctx.strokeStyle = sp.dark;
+  ctx.lineWidth = Math.max(0.8, sz*0.09);
+  if(kind === 'clover'){
+    for(let i=0;i<3;i++){
+      const a = -0.75 + i*0.75;
+      ctx.beginPath();
+      ctx.ellipse(Math.cos(a)*sz*0.52, Math.sin(a)*sz*0.52, sz*0.37, sz*0.33, a, 0, Math.PI*2);
+      ctx.fill(); ctx.stroke();
+    }
+    return;
+  }
+  if(kind === 'fern'){
+    ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(sz*1.15, 0); ctx.stroke();
+    for(let i=0;i<5;i++){
+      const x = sz*(0.18+i*0.21), h = sz*(0.42-i*0.055);
+      for(const s of [1,-1]){
+        ctx.beginPath();
+        ctx.ellipse(x, s*h*0.52, h*0.60, h*0.27, s*0.75, 0, Math.PI*2);
+        ctx.fill();
+      }
+    }
+    return;
+  }
+  if(kind === 'round'){
+    ctx.beginPath();
+    ctx.ellipse(sz*0.55, 0, sz*0.56, sz*0.48, 0, 0, Math.PI*2);
+    ctx.fill(); ctx.stroke();
+    return;
+  }
+  if(kind === 'heart'){
+    ctx.beginPath();
+    ctx.moveTo(0,0);
+    ctx.bezierCurveTo(sz*0.30, -sz*0.72, sz*1.25, -sz*0.46, sz*1.05, 0);
+    ctx.bezierCurveTo(sz*1.25,  sz*0.46, sz*0.30,  sz*0.72, 0, 0);
+    ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(sz*0.06,0); ctx.lineTo(sz*0.92,0); ctx.stroke();
+    return;
+  }
+  // point：先のとがった葉
+  ctx.beginPath();
+  ctx.moveTo(0,0);
+  ctx.quadraticCurveTo(sz*0.52, -sz*0.52, sz*1.20, 0);
+  ctx.quadraticCurveTo(sz*0.52,  sz*0.52, 0, 0);
+  ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(sz*0.08,0); ctx.lineTo(sz*1.05,0); ctx.stroke();
+}
+function drawFlower(ctx, sz, col){
+  ctx.fillStyle = col;
+  for(let i=0;i<5;i++){
+    const a = i/5*Math.PI*2;
+    ctx.beginPath();
+    ctx.ellipse(Math.cos(a)*sz*0.42, Math.sin(a)*sz*0.42, sz*0.33, sz*0.26, a, 0, Math.PI*2);
+    ctx.fill();
+  }
+  ctx.fillStyle = '#FFE07A';
+  ctx.beginPath(); ctx.arc(0,0,sz*0.21,0,Math.PI*2); ctx.fill();
+}
+
+function drawVine(ctx, v){
+  const pts = v.pts, n = pts.length;
+  if(n < 2) return;
+  const sp = SPECIES[v.sp];
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  const chunks = 5;
+  for(let pass=0; pass<2; pass++){
+    ctx.strokeStyle = pass ? sp.col : sp.dark;
+    for(let c=0;c<chunks;c++){
+      const i0 = Math.floor((n-1)*c/chunks), i1 = Math.ceil((n-1)*(c+1)/chunks);
+      if(i1 <= i0) continue;
+      const w = v.w*(1 - 0.70*(c+0.5)/chunks);
+      ctx.lineWidth = Math.max(0.9, pass ? w*0.46 : w);
+      ctx.beginPath();
+      ctx.moveTo(pts[i0][0], pts[i0][1]);
+      for(let i=i0+1;i<=i1;i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.stroke();
+    }
+  }
+  for(const lf of v.leaves){
+    if(lf.k <= 0) continue;
+    const i = lf.i;
+    if(i >= n) continue;
+    const j = Math.max(0, i-3);
+    const ta = Math.atan2(pts[i][1]-pts[j][1], pts[i][0]-pts[j][0]);
+    ctx.save();
+    ctx.translate(pts[i][0], pts[i][1]);
+    ctx.rotate(ta + lf.side*1.05);
+    const k = lf.k*lf.k*(3-2*lf.k);
+    ctx.scale(k, k);
+    if(lf.fl) drawFlower(ctx, lf.sz*1.1, sp.flower);
+    else      drawLeaf(ctx, sp.leaf, lf.sz, sp);
+    ctx.restore();
+  }
+}
+
+/* --- 石から出る 草花 --- */
+function drawSprout(ctx, s){
+  if(s.k <= 0) return;
+  const sp = SPECIES[s.sp];
+  const k = s.k*s.k*(3-2*s.k);
+  const len = s.len*k;
+  const tx = s.x + Math.cos(s.dir)*len, ty = s.y + Math.sin(s.dir)*len;
+  const mx = s.x + Math.cos(s.dir)*len*0.5 + Math.cos(s.dir+Math.PI/2)*len*s.curl*0.5;
+  const my = s.y + Math.sin(s.dir)*len*0.5 + Math.sin(s.dir+Math.PI/2)*len*s.curl*0.5;
+  ctx.strokeStyle = sp.dark;
+  ctx.lineWidth = Math.max(1.2, len*0.085);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(s.x, s.y);
+  ctx.quadraticCurveTo(mx, my, tx, ty);
+  ctx.stroke();
+  for(let i=0;i<s.leaves;i++){
+    const u = 0.42 + i*(0.52/Math.max(1,s.leaves));
+    if(k < u) continue;
+    const px = s.x + (mx-s.x)*2*u*(1-u) + (tx-s.x)*u*u;
+    const py = s.y + (my-s.y)*2*u*(1-u) + (ty-s.y)*u*u;
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(s.dir + (i%2 ? 1 : -1)*1.15);
+    const g = Math.min(1,(k-u)*3.2);
+    ctx.scale(g,g);
+    drawLeaf(ctx, sp.leaf, len*0.34, sp);
+    ctx.restore();
+  }
+  if(sp.flower && k > 0.84){
+    ctx.save();
+    ctx.translate(tx, ty);
+    const g = Math.min(1,(k-0.84)*6);
+    ctx.scale(g,g);
+    drawFlower(ctx, len*0.30, sp.flower);
+    ctx.restore();
+  }
+}
+
+/* --- 虫 --- */
+function drawBug(ctx, b, t){
+  if(t < b.at) return;
+  const z = b.sz, w = b.ph*9;
+  ctx.save();
+  ctx.translate(b.x, b.y);
+  ctx.rotate(b.a);
+  if(b.kind === 'ant'){
+    ctx.strokeStyle = BUGCOL; ctx.fillStyle = BUGCOL;
+    ctx.lineWidth = Math.max(0.9, z*0.072); ctx.lineCap = 'round';
+    ctx.beginPath();
+    for(let i=0;i<3;i++){
+      const bx = (-0.12 + i*0.17)*z, sw = Math.sin(w + i*2.1)*0.22;
+      for(const s of [1,-1]){
+        ctx.moveTo(bx, 0);
+        ctx.quadraticCurveTo(bx + z*0.10, s*z*0.26, bx + z*(0.13+sw), s*z*0.45);
+      }
+    }
+    ctx.moveTo(z*0.26, 0);
+    ctx.quadraticCurveTo(z*0.40, -z*0.14, z*0.46 + Math.sin(w)*z*0.04, -z*0.28);
+    ctx.moveTo(z*0.26, 0);
+    ctx.quadraticCurveTo(z*0.40,  z*0.14, z*0.46 - Math.sin(w)*z*0.04,  z*0.28);
+    ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(-z*0.33, 0, z*0.21, z*0.165, 0, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(-z*0.02, 0, z*0.145, z*0.115, 0, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse( z*0.24, 0, z*0.135, z*0.115, 0, 0, Math.PI*2); ctx.fill();
+  }else if(b.kind === 'dango'){
+    ctx.fillStyle = '#6B6257';
+    ctx.beginPath(); ctx.ellipse(0, 0, z*0.52, z*0.34, 0, 0, Math.PI*2); ctx.fill();
+    ctx.strokeStyle = 'rgba(40,34,28,.55)';
+    ctx.lineWidth = Math.max(0.8, z*0.055);
+    for(let i=-2;i<=2;i++){
+      const x = i*z*0.15;
+      ctx.beginPath();
+      ctx.moveTo(x, -z*0.30); ctx.quadraticCurveTo(x - z*0.05, 0, x, z*0.30);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = '#4A443B'; ctx.lineCap='round';
+    ctx.beginPath();
+    for(let i=0;i<3;i++){
+      const bx = (-0.2 + i*0.2)*z, sw = Math.sin(w*0.7 + i*2)*0.1;
+      for(const s of [1,-1]){ ctx.moveTo(bx, s*z*0.26); ctx.lineTo(bx+z*sw, s*z*0.42); }
+    }
+    ctx.stroke();
+  }else{
+    ctx.fillStyle = '#D5503E';
+    ctx.beginPath(); ctx.ellipse(0, 0, z*0.47, z*0.42, 0, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#2E2820';
+    ctx.beginPath(); ctx.ellipse(z*0.40, 0, z*0.20, z*0.24, 0, 0, Math.PI*2); ctx.fill();
+    ctx.strokeStyle = '#2E2820'; ctx.lineWidth = Math.max(0.8, z*0.06);
+    ctx.beginPath(); ctx.moveTo(-z*0.45, 0); ctx.lineTo(z*0.22, 0); ctx.stroke();
+    for(let i=0;i<4;i++){
+      const a = (i<2 ? -1 : 1), u = b.dots[i];
+      ctx.beginPath();
+      ctx.arc((-0.26 + (i%2)*0.30)*z, a*z*(0.14+u*0.12), z*0.075, 0, Math.PI*2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+/* --- 画面ぜんたい（雨・暗がり・草・虫） --- */
+function drawPlanter(ctx, vw, vh){
+  const pl = planter; if(!pl) return;
+  const t = pl.t, f = pl.fade;
+
+  // 暗くなる
+  const dim = 0.34*ramp(t, 0, 1.0)*(1 - ramp(t, PL.LIGHT, PL.LIGHT+2.6))*f;
+  if(dim > 0.004){
+    ctx.fillStyle = 'rgba(24,36,30,'+dim.toFixed(3)+')';
+    ctx.fillRect(0,0,vw,vh);
+  }
+  // 雨
+  if(pl.rain > 0.02 && pl.drops.length){
+    ctx.save();
+    ctx.globalAlpha = 0.5*pl.rain*f;
+    ctx.strokeStyle = '#D6E9F5';
+    ctx.lineWidth = 1.5; ctx.lineCap = 'round';
+    ctx.beginPath();
+    for(const d of pl.drops){ ctx.moveTo(d.x, d.y); ctx.lineTo(d.x - d.len*0.17, d.y - d.len); }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  ctx.save();
+  ctx.translate(L.boardX, L.boardY);
+  ctx.beginPath(); ctx.rect(0, 0, pl.bs, pl.bs); ctx.clip();
+  ctx.globalAlpha = f;
+
+  // しずくの わ
+  if(pl.ripples.length){
+    ctx.strokeStyle = 'rgba(150,185,205,.75)';
+    for(const r of pl.ripples){
+      const k = r.t/0.75;
+      ctx.globalAlpha = f*(1-k)*0.8;
+      ctx.lineWidth = Math.max(1, pl.ppc*0.03*(1-k));
+      ctx.beginPath();
+      ctx.ellipse(r.x, r.y, r.max*k, r.max*k*0.62, 0, 0, Math.PI*2);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = f;
+  }
+  // 種
+  for(const sd of pl.seeds){
+    if(t < sd.at) continue;
+    const fall = Math.min(1, (t - sd.at)/0.34);
+    const y = sd.y - (1-fall)*(1-fall)*pl.bs*0.5;
+    const bounce = fall >= 1 ? Math.sin(Math.min(1,(t-sd.at-0.34)/0.3)*Math.PI)*sd.r*0.6 : 0;
+    ctx.globalAlpha = f*(sd.sprouted ? 0.55 : 1);
+    ctx.fillStyle = '#6B5436';
+    ctx.beginPath();
+    ctx.ellipse(sd.x, y - bounce, sd.r*1.15, sd.r*0.85, 0.4, 0, Math.PI*2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = f;
+  for(const v of pl.vines) drawVine(ctx, v);
+  for(const s of pl.sprouts) drawSprout(ctx, s);
+  for(const b of pl.bugs) drawBug(ctx, b, t);
+  ctx.restore();
+  ctx.globalAlpha = 1;
+}
+
 function startLoop(){
   if(rafId) return;
   lastT = performance.now();
@@ -1432,12 +2342,13 @@ function startLoop(){
         if(st.a.t >= st.a.dur) st.a = null; else anyAnim = true;
       }
     }
-    if(anyAnim || boardDirty){ boardDirty = false; drawBoard(); }
+    if(planter) stepPlanter(dt);
+    if(anyAnim || boardDirty || planter){ boardDirty = false; drawBoard(); }
 
     if(smash) stepSmash(dt);
 
     drawFx();
-    if(drag || particles.length || anyAnim || smash){ rafId = requestAnimationFrame(tick); }
+    if(drag || particles.length || anyAnim || smash || planter){ rafId = requestAnimationFrame(tick); }
     else { rafId = 0; fctx.clearRect(0,0,window.innerWidth,window.innerHeight); drawBoard(); }
   };
   rafId = requestAnimationFrame(tick);
@@ -1472,6 +2383,8 @@ function drawCracks(ctx, st, k){
 function drawFx(){
   const vw = window.innerWidth, vh = window.innerHeight;
   fctx.clearRect(0,0,vw,vh);
+
+  if(planter) drawPlanter(fctx, vw, vh);
 
   for(const p of particles){
     const k = 1 - p.life/p.max;
@@ -1542,13 +2455,14 @@ function drawFx(){
 
 function onDown(e){
   if(!started || smash) return;
+  if(planter) return;                 // プランターの間は 石を さわれない
   if(document.querySelector('.screen:not([hidden])')) return;
   const px = e.clientX, py = e.clientY;
   const chip = e.target.closest ? e.target.closest('.chip') : null;
 
   if(chip){
     const p = PALETTE[chip.dataset.idx|0];
-    const st = { t:p.type, r:p.rot, x:0, y:0, s:nextSeed++ };
+    const st = { t:p.type, r:p.rot, x:0, y:0, s:newSeed() };
     drag = { stone:st, fromBoard:false, px:px, py:py, grabX:0, grabY:0,
              startX:px, startY:py, moved:false, held:0, shaking:false, shakeT:0 };
     Audio_.sePick();
@@ -1816,12 +2730,24 @@ document.querySelectorAll('.seg').forEach(function(seg){
     if(key === 'bgm'){ S.bgm && started ? Audio_.startBgm() : Audio_.stopBgm(); }
     if(key === 'se' && S.se) Audio_.sePick();
     if(key === 'droprot'){ buildPalette(); drawBoard(); }
+    if(key === 'planter') syncPlanterBtn();
     if(key === 'star' && S.star){
       const r = seg.getBoundingClientRect();
       spawnStars(r.left+r.width/2, r.top+r.height/2, S.star===2?14:6);
       startLoop();
     }
   });
+});
+
+function syncPlanterBtn(){
+  planterBtn.hidden = !S.planter;
+  if(!S.planter && planter) endPlanter();
+}
+
+planterBtn.addEventListener('click', function(){
+  Audio_.init(); Audio_.resume();
+  if(planter) skipPlanter();
+  else startPlanter();
 });
 
 document.getElementById('btn-start').addEventListener('click', function(){
@@ -1856,8 +2782,47 @@ function openSettings(){
   Audio_.init(); Audio_.resume();
   syncSegs(); show('settings');
 }
-document.getElementById('btn-settings').addEventListener('click', openSettings);
-document.getElementById('btn-gear').addEventListener('click', openSettings);
+
+/* 設定は おとなだけ。ばんごうを いれないと ひらかない
+   （一度 合えば、アプリを閉じるまでは そのまま ひらける） */
+const PASSCODE = '1094';
+let passOK = false, passBuf = '';
+const passDots = Array.prototype.slice.call(document.querySelectorAll('#pass-dots i'));
+function drawPassDots(){
+  for(let i=0;i<passDots.length;i++) passDots[i].classList.toggle('on', i < passBuf.length);
+}
+function askSettings(){
+  Audio_.init(); Audio_.resume();
+  if(passOK){ openSettings(); return; }
+  passBuf = ''; drawPassDots();
+  show('passask');
+}
+function passKey(k){
+  if(k === 'c'){ hide('passask'); return; }
+  if(k === 'x'){ passBuf = passBuf.slice(0,-1); drawPassDots(); return; }
+  if(passBuf.length >= 4) return;
+  passBuf += k; drawPassDots();
+  Audio_.sePick();
+  if(passBuf.length < 4) return;
+  if(passBuf === PASSCODE){
+    passOK = true;
+    Audio_.seDrop();
+    setTimeout(function(){ hide('passask'); openSettings(); }, 200);
+  }else{
+    const box = document.getElementById('pass-dots');
+    box.classList.remove('ng'); void box.offsetWidth; box.classList.add('ng');
+    Audio_.seTurn();
+    passBuf = '';
+    setTimeout(drawPassDots, 260);
+  }
+}
+document.getElementById('keypad').addEventListener('click', function(e){
+  const b = e.target.closest('button'); if(!b) return;
+  passKey(b.dataset.k);
+});
+
+document.getElementById('btn-settings').addEventListener('click', askSettings);
+document.getElementById('btn-gear').addEventListener('click', askSettings);
 document.getElementById('btn-settings-close').addEventListener('click', function(){
   hide('settings');
 });
@@ -1887,6 +2852,7 @@ window.addEventListener('resize', layout);
 window.addEventListener('orientationchange', function(){ setTimeout(layout, 150); });
 
 loadAll();
+syncPlanterBtn();
 setPlayerName('');     // 道具置き場に「なまえを かく」を出しておく
 syncSegs();
 layout();
