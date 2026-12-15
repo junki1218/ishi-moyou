@@ -59,6 +59,21 @@
                0 0 0 3px #C9BB9D;
   }
   #board{position:absolute;inset:0;width:100%;height:100%;border-radius:10px;touch-action:none;}
+  /* ほぞん したときに、ボードを ひかりが さっと わたる */
+  #shine{
+    position:absolute;inset:0;border-radius:10px;overflow:hidden;
+    pointer-events:none;opacity:0;
+  }
+  #shine::before{
+    content:"";position:absolute;top:-20%;left:-60%;width:42%;height:140%;
+    background:linear-gradient(100deg,
+      rgba(255,255,255,0), rgba(255,255,255,.95),
+      rgba(255,243,196,.85), rgba(255,255,255,0));
+    transform:skewX(-18deg);
+  }
+  #shine.on{opacity:1;}
+  #shine.on::before{animation:sweep .8s ease-out;}
+  @keyframes sweep{from{left:-60%}to{left:120%}}
 
   /* ---- 道具置き場 ---- */
   #tool{
@@ -110,6 +125,11 @@
     width:62%;height:2px;border-radius:2px;
     background:rgba(120,100,70,.22);margin:4px 0 2px;
   }
+  #pal-hint{
+    font-size:13px;letter-spacing:.1em;color:var(--ink-soft);
+    margin-top:6px;opacity:.85;text-align:center;
+  }
+  #pal-hint:empty{display:none;}
 
   #buttons{
     margin-top:auto;width:100%;display:flex;flex-direction:column;
@@ -143,8 +163,12 @@
     gap:28px;
     background:rgba(60,52,38,.55);
     backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
+    transition:opacity .25s ease;
   }
   .screen[hidden]{display:none;}
+  .screen.out{opacity:0;}
+  .screen.in .panel{animation:panel-in .32s cubic-bezier(.2,1.3,.4,1);}
+  @keyframes panel-in{from{opacity:0;transform:translateY(18px) scale(.94)}to{opacity:1;transform:none}}
   .panel{
     background:var(--paper);
     border-radius:28px;
@@ -156,6 +180,22 @@
   .panel h1{
     margin:0;font-size:clamp(34px,6.4vh,62px);letter-spacing:.16em;
     color:var(--ink);text-shadow:0 2px 0 rgba(255,255,255,.7);
+  }
+  .kt span{
+    display:inline-block;opacity:0;
+    animation:pop .52s cubic-bezier(.2,1.45,.4,1) forwards;
+  }
+  .kt span:nth-child(1){animation-delay:.08s}
+  .kt span:nth-child(2){animation-delay:.16s}
+  .kt span:nth-child(3){animation-delay:.24s}
+  .kt span:nth-child(4){animation-delay:.32s}
+  .kt span:nth-child(5){animation-delay:.40s}
+  .kt span:nth-child(6){animation-delay:.48s}
+  .kt span:nth-child(7){animation-delay:.56s}
+  @keyframes pop{
+    0%  {opacity:0;transform:translateY(-28px) scale(.55) rotate(-8deg)}
+    60% {opacity:1;transform:translateY(5px) scale(1.1) rotate(2deg)}
+    100%{opacity:1;transform:none}
   }
   .panel h2{
     margin:0;font-size:clamp(24px,4.4vh,40px);letter-spacing:.12em;color:var(--ink);
@@ -203,7 +243,7 @@
 <body>
 
 <div id="app">
-  <div id="board-wrap"><canvas id="board"></canvas></div>
+  <div id="board-wrap"><canvas id="board"></canvas><div id="shine"></div></div>
   <div id="tool">
     <button id="btn-gear" aria-label="せってい" title="せってい">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -216,6 +256,7 @@
     <div id="pal-circles"></div>
     <div id="pal-sep"></div>
     <div id="pal-drops"></div>
+    <div id="pal-hint"></div>
     <div id="buttons">
       <button id="btn-save"  class="btn-save">ほぞん</button>
       <button id="btn-clear" class="btn-clear">ぜんぶ けす</button>
@@ -228,7 +269,7 @@
 <!-- タイトル -->
 <div class="screen" id="title">
   <div class="panel">
-    <h1>いしの もよう</h1>
+    <h1 class="kt"><span>い</span><span>し</span><span>の</span><span>　</span><span>も</span><span>よ</span><span>う</span></h1>
     <p>しろい いたに いしを ならべよう</p>
     <div class="row">
       <button class="big-btn btn-save"  id="btn-start">はじめる</button>
@@ -251,6 +292,12 @@
       <span class="name">おと</span>
       <div class="seg" data-key="se">
         <button data-v="1">あり</button><button data-v="0">なし</button>
+      </div>
+    </div>
+    <div class="setting">
+      <span class="name">しずくの むき</span>
+      <div class="seg" data-key="droprot">
+        <button data-v="1">まわす</button><button data-v="0">えらぶ</button>
       </div>
     </div>
     <div class="setting">
@@ -400,7 +447,7 @@ function geom(type, seed, pxPerCm){
   }
   let rad = 0;
   for(const p of pts) rad = Math.max(rad, Math.hypot(p[0],p[1]));
-  g = { path: pathFrom(pts), R, radius: rad };
+  g = { path: pathFrom(pts), pts: pts, R, radius: rad };
   if(geomCache.size > 400) geomCache.clear();
   geomCache.set(key, g);
   return g;
@@ -521,6 +568,47 @@ const Audio_ = {
   sePlace(){ this.noise(0.05, 1500, 1.2, 0.18); this.tone(170, 0.13, 'sine', 0.26, 110); },
   seDrop(){  this.tone(620, 0.18, 'triangle', 0.16, 240); },
   seClear(){ this.tone(900, 0.35, 'triangle', 0.14, 180); this.noise(0.25, 700, 0.7, 0.10); },
+  seTurn(){  this.tone(520, 0.10, 'triangle', 0.15, 780); },
+  seCrack(){
+    if(!this.ctx || !S.se) return;
+    this.noise(0.34, 820, 0.5, 0.32);
+    this.noise(0.09, 2800, 1.1, 0.20);
+    this.tone(230, 0.28, 'sawtooth', 0.15, 70);
+  },
+
+  /* ぶるぶる：低いうなりの音量を細かく揺らす。砕けるまで鳴らし続ける */
+  rumble:null,
+  startRumble(){
+    this.init();
+    if(!this.ctx || !S.se || this.rumble) return;
+    const c = this.ctx, t = c.currentTime;
+    const o   = c.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(58, t);
+    o.frequency.linearRampToValueAtTime(74, t+3);
+    const lp  = c.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value = 340;
+    const trem= c.createGain(); trem.gain.value = 0.55;
+    const lfo = c.createOscillator(); lfo.type='sine';
+    lfo.frequency.setValueAtTime(14, t);
+    lfo.frequency.linearRampToValueAtTime(26, t+3);
+    const lfoG= c.createGain(); lfoG.gain.value = 0.45;
+    const vol = c.createGain();
+    vol.gain.setValueAtTime(0.0001, t);
+    vol.gain.exponentialRampToValueAtTime(0.26, t+2.6);
+    lfo.connect(lfoG); lfoG.connect(trem.gain);
+    o.connect(lp); lp.connect(trem); trem.connect(vol); vol.connect(this.seGain);
+    o.start(t); lfo.start(t);
+    this.rumble = {o:o, lfo:lfo, vol:vol};
+  },
+  stopRumble(){
+    if(!this.rumble) return;
+    const r = this.rumble; this.rumble = null;
+    try{
+      const t = this.ctx.currentTime;
+      r.vol.gain.cancelScheduledValues(t);
+      r.vol.gain.setValueAtTime(Math.max(0.0001, r.vol.gain.value), t);
+      r.vol.gain.exponentialRampToValueAtTime(0.0001, t+0.10);
+      r.o.stop(t+0.14); r.lfo.stop(t+0.14);
+    }catch(e){}
+  },
   seSave(){  this.tone(784,0.18,'triangle',0.17);
              const self=this; setTimeout(function(){ self.tone(1175,0.30,'triangle',0.17); },150); },
 
@@ -603,14 +691,17 @@ const Audio_ = {
 /* ===================================================================
    設定・保存データ
    =================================================================== */
-const S = { bgm:true, se:true, star:1 };
+const S = { bgm:true, se:true, star:1, droprot:true };
 let stones = [];
 let nextSeed = 1;
 
 function loadAll(){
   try{
     const s = JSON.parse(localStorage.getItem('ishi.settings')||'null');
-    if(s){ S.bgm=!!s.bgm; S.se=!!s.se; S.star=(s.star|0); }
+    if(s){
+      S.bgm = !!s.bgm; S.se = !!s.se; S.star = (s.star|0);
+      S.droprot = (s.droprot === undefined) ? true : !!s.droprot;
+    }
   }catch(e){}
   try{
     const d = JSON.parse(localStorage.getItem('ishi.stones')||'null');
@@ -625,7 +716,11 @@ let saveTimer = null;
 function saveStones(){
   clearTimeout(saveTimer);
   saveTimer = setTimeout(function(){
-    try{ localStorage.setItem('ishi.stones', JSON.stringify(stones)); }catch(e){}
+    try{
+      localStorage.setItem('ishi.stones', JSON.stringify(
+        stones.map(function(o){ return {t:o.t, r:o.r, x:o.x, y:o.y, s:o.s}; })
+      ));
+    }catch(e){}
   }, 250);
 }
 function saveSettings(){
@@ -643,6 +738,8 @@ const fctx      = fxCv.getContext('2d');
 const toolEl    = document.getElementById('tool');
 const circlesEl = document.getElementById('pal-circles');
 const dropsEl   = document.getElementById('pal-drops');
+const hintEl    = document.getElementById('pal-hint');
+const shineEl   = document.getElementById('shine');
 const HIT_O     = 240;   // 当たり判定キャンバスの中心までの寄せ幅
 const hitCtx    = (function(){
   const c = document.createElement('canvas');
@@ -724,10 +821,13 @@ function layout(){
 function buildPalette(){
   const inner = L.toolW - 20;
   const availH = L.toolH - 34 /*みだし*/ - 206 /*ボタン*/ - 20;
+  const turnMode = !!S.droprot;                  // まわす＝しずくは1つだけ
 
   const maxDim = CM.drop.h * L.pxPerCm;          // 一番大きい差し渡し
-  const cellW = Math.floor(inner/3);
-  const cellH = Math.floor(availH/4);            // 丸の段＋方位盤3段
+  const cols = turnMode ? 2 : 3;
+  const rows = turnMode ? 2 : 4;                 // 丸の段＋しずくの段／丸の段＋方位盤3段
+  const cellW = Math.floor(inner/cols);
+  const cellH = Math.floor(availH/rows);
   L.chipScale = Math.max(0.4, Math.min(1, (cellW-10)/maxDim, (cellH-10)/maxDim));
 
   const chipPx = Math.ceil(maxDim * L.chipScale) + 10;
@@ -762,16 +862,24 @@ function buildPalette(){
   makeChip('big',   0, circlesEl);
   makeChip('small', 0, circlesEl);
 
-  COMPASS_DEG.forEach(function(deg){
-    if(deg === null){
-      const blank = document.createElement('div');
-      blank.className = 'chip blank';
-      blank.style.width = chipPx+'px'; blank.style.height = chipPx+'px';
-      dropsEl.appendChild(blank);
-      return;
-    }
-    makeChip('drop', deg*Math.PI/180, dropsEl);
-  });
+  if(turnMode){
+    dropsEl.style.gridTemplateColumns = '1fr';
+    makeChip('drop', 0, dropsEl);
+    hintEl.textContent = 'しずくを とんとん すると むきが かわる';
+  }else{
+    dropsEl.style.gridTemplateColumns = 'repeat(3,1fr)';
+    COMPASS_DEG.forEach(function(deg){
+      if(deg === null){
+        const blank = document.createElement('div');
+        blank.className = 'chip blank';
+        blank.style.width = chipPx+'px'; blank.style.height = chipPx+'px';
+        dropsEl.appendChild(blank);
+        return;
+      }
+      makeChip('drop', deg*Math.PI/180, dropsEl);
+    });
+    hintEl.textContent = '';
+  }
 }
 
 /* ===================================================================
@@ -782,14 +890,28 @@ function drawBoard(){
   bctx.clearRect(0,0,s,s);
   for(const st of stones){
     if(drag && drag.stone === st) continue;
-    drawStone(bctx, st.t, st.s, st.r, st.x*s, st.y*s, L.pxPerCm, false);
+    if(st.a){
+      // 置いた瞬間だけ、つぶれて ふくらんで 落ち着く（操作の結果を伝える動き）
+      const k = st.a.t/st.a.dur;
+      const e = Math.sin(k*Math.PI*2.2)*Math.exp(-k*4.5);
+      bctx.save();
+      bctx.translate(st.x*s, st.y*s);
+      bctx.scale(1 + e*0.17, 1 - e*0.17);
+      drawStone(bctx, st.t, st.s, st.r, 0, 0, L.pxPerCm, false);
+      bctx.restore();
+    }else{
+      drawStone(bctx, st.t, st.s, st.r, st.x*s, st.y*s, L.pxPerCm, false);
+    }
   }
 }
+function bounce(st){ st.a = {t:0, dur:0.40}; }
 
 /* ===================================================================
    ★ ときらきら
    =================================================================== */
 let particles = [];
+const MAX_PARTICLES = 520;
+
 function starPath(ctx, r){
   ctx.beginPath();
   for(let i=0;i<10;i++){
@@ -800,28 +922,95 @@ function starPath(ctx, r){
   }
   ctx.closePath();
 }
+
+function trimParticles(){
+  if(particles.length <= MAX_PARTICLES) return;
+  // あふれたら、まず ★ から間引く（かけらや落ちる石は残す）
+  for(let i=0; i<particles.length && particles.length>MAX_PARTICLES; ){
+    if(particles[i].kind === 'star') particles.splice(i,1); else i++;
+  }
+}
+
 function spawnStars(x,y,n){
-  if(!S.star) return;
+  if(!S.star || !n) return;
   for(let i=0;i<n;i++){
     particles.push({
+      kind:'star',
       x: x+(Math.random()-0.5)*26,
       y: y+(Math.random()-0.5)*26,
       vx:(Math.random()-0.5)*1.4,
       vy:(Math.random()-0.5)*1.4 - 0.5,
+      gv:0.035,
       life:0, max:0.42+Math.random()*0.22,
       size:5+Math.random()*7,
       rot:Math.random()*Math.PI*2,
       spin:(Math.random()-0.5)*0.22
     });
   }
-  if(particles.length>260) particles.splice(0, particles.length-260);
+  trimParticles();
+}
+
+/* 砕けたかけら：石の輪郭を扇形に切り分けて飛ばす */
+function spawnShards(st, cx, cy){
+  const g = geom(st.t, st.s, L.pxPerCm);
+  const pts = g.pts, n = pts.length, WEDGES = 9;
+  const cr = Math.cos(st.r), sr = Math.sin(st.r);
+  for(let w=0; w<WEDGES; w++){
+    const i0 = Math.floor(n*w/WEDGES), i1 = Math.floor(n*(w+1)/WEDGES);
+    const poly = [[0,0]];
+    for(let i=i0;i<=i1;i++){
+      const q = pts[i % n];
+      poly.push([q[0]*cr - q[1]*sr, q[0]*sr + q[1]*cr]);
+    }
+    let mx=0, my=0;
+    for(const q of poly){ mx+=q[0]; my+=q[1]; }
+    mx/=poly.length; my/=poly.length;
+    const d = Math.hypot(mx,my) || 1;
+    const sp = 2.0 + Math.random()*2.8;
+    particles.push({
+      kind:'shard', poly:poly, x:cx, y:cy,
+      vx: mx/d*sp + (Math.random()-0.5)*1.2,
+      vy: my/d*sp - 1.8 - Math.random()*1.5,
+      gv:0.32, rot:0, spin:(Math.random()-0.5)*0.26,
+      life:0, max:0.95+Math.random()*0.5
+    });
+  }
+  for(let i=0;i<18;i++){
+    particles.push({
+      kind:'dust',
+      x:cx+(Math.random()-0.5)*g.R, y:cy+(Math.random()-0.5)*g.R,
+      vx:(Math.random()-0.5)*3.6, vy:(Math.random()-0.5)*3.6-0.9,
+      gv:0.10, size:2+Math.random()*4, rot:0, spin:0,
+      life:0, max:0.5+Math.random()*0.45
+    });
+  }
+  trimParticles();
+}
+
+/* ぜんぶ けす：石がぱらぱら こぼれ落ちる */
+function spawnFallAll(){
+  const s = L.boardSize;
+  for(const st of stones){
+    particles.push({
+      kind:'fall', t:st.t, s:st.s, r:st.r,
+      x:L.boardX + st.x*s, y:L.boardY + st.y*s,
+      vx:(Math.random()-0.5)*2.2, vy:-1.6-Math.random()*2.4,
+      gv:0.48, rot:0, spin:(Math.random()-0.5)*0.17,
+      life:0, max:1.05+Math.random()*0.45
+    });
+  }
+  trimParticles();
 }
 
 /* ===================================================================
-   ドラッグ
+   ドラッグ（長く持ち続けると ぶるぶる → 砕ける）
    =================================================================== */
-let drag = null;   // {stone, fromBoard, px, py, grabX, grabY}
+const HOLD_BEFORE_SHAKE = 5.0;   // 秒：ここまで持ち続けると震えだす
+const SHAKE_DURATION    = 3.0;   // 秒：震えてから砕けるまで
+
+let drag = null;
 let rafId = 0, lastT = 0;
+let boardDirty = false;
 
 function boardRect(){
   return { x:L.boardX, y:L.boardY, w:L.boardSize, h:L.boardSize };
@@ -848,43 +1037,164 @@ function hitStone(px,py){
   return null;
 }
 
+function shatterDrag(){
+  const d = drag;
+  drag = null;
+  toolEl.classList.remove('drop-target');
+  Audio_.stopRumble();
+  Audio_.seCrack();
+  spawnShards(d.stone, d.px, d.py);
+  spawnStars(d.px, d.py, S.star ? (S.star===2 ? 14 : 7) : 0);
+  if(d.fromBoard){
+    const i = stones.indexOf(d.stone);
+    if(i>=0) stones.splice(i,1);
+    saveStones();
+  }
+  drawBoard();
+  startLoop();
+}
+
 function startLoop(){
   if(rafId) return;
   lastT = performance.now();
   const tick = function(now){
     const dt = Math.min(0.05,(now-lastT)/1000); lastT = now;
+
+    // 持ち続けている時間を数える
+    if(drag){
+      drag.held += dt;
+      if(!drag.shaking && drag.held >= HOLD_BEFORE_SHAKE){
+        drag.shaking = true; drag.shakeT = 0;
+        Audio_.startRumble();
+      }
+      if(drag.shaking){
+        drag.shakeT += dt;
+        if(Math.random() < dt*22){
+          particles.push({
+            kind:'dust', x:drag.px+(Math.random()-0.5)*40, y:drag.py+(Math.random()-0.5)*40,
+            vx:(Math.random()-0.5)*1.2, vy:0.6+Math.random()*0.8, gv:0.06,
+            size:1.5+Math.random()*2.5, rot:0, spin:0,
+            life:0, max:0.4+Math.random()*0.3
+          });
+        }
+        if(drag.shakeT >= SHAKE_DURATION) shatterDrag();
+      }
+    }
+
     // 粒子
     for(let i=particles.length-1;i>=0;i--){
       const p = particles[i];
       p.life += dt;
       if(p.life>=p.max){ particles.splice(i,1); continue; }
-      p.x += p.vx; p.y += p.vy; p.vy += 0.035; p.rot += p.spin;
+      p.x += p.vx; p.y += p.vy; p.vy += (p.gv||0.035); p.rot += p.spin;
     }
+
+    // 置いたときのバウンド
+    let anyAnim = false;
+    for(const st of stones){
+      if(st.a){
+        st.a.t += dt;
+        if(st.a.t >= st.a.dur) st.a = null; else anyAnim = true;
+      }
+    }
+    if(anyAnim || boardDirty){ boardDirty = false; drawBoard(); }
+
     drawFx();
-    if(drag || particles.length){ rafId = requestAnimationFrame(tick); }
-    else { rafId = 0; fctx.clearRect(0,0,window.innerWidth,window.innerHeight); }
+    if(drag || particles.length || anyAnim){ rafId = requestAnimationFrame(tick); }
+    else { rafId = 0; fctx.clearRect(0,0,window.innerWidth,window.innerHeight); drawBoard(); }
   };
   rafId = requestAnimationFrame(tick);
+}
+
+/* 震えているあいだ、だんだん ひびが入る */
+function drawCracks(ctx, st, k){
+  if(k < 0.3) return;
+  const g = geom(st.t, st.s, L.pxPerCm);
+  ctx.save();
+  ctx.rotate(st.r);
+  ctx.clip(g.path);
+  const rng = mulberry32(st.s*31 + 7);
+  const n = Math.min(4, 1 + Math.floor(k*4));
+  ctx.strokeStyle = 'rgba(58,52,44,' + (0.3 + 0.55*k) + ')';
+  ctx.lineWidth = Math.max(1.2, g.R*0.055);
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  for(let i=0;i<n;i++){
+    let ang = rng()*Math.PI*2, x = 0, y = 0;
+    const seg = g.R*(0.45+0.65*k)/3;
+    ctx.beginPath(); ctx.moveTo(0,0);
+    for(let j=0;j<3;j++){
+      ang += (rng()-0.5)*0.95;
+      x += Math.cos(ang)*seg; y += Math.sin(ang)*seg;
+      ctx.lineTo(x,y);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 function drawFx(){
   const vw = window.innerWidth, vh = window.innerHeight;
   fctx.clearRect(0,0,vw,vh);
+
   for(const p of particles){
     const k = 1 - p.life/p.max;
-    fctx.save();
-    fctx.globalAlpha = Math.min(1, k*1.5);
-    fctx.translate(p.x,p.y); fctx.rotate(p.rot);
-    starPath(fctx, p.size*(0.6+0.4*k));
-    fctx.fillStyle = '#FFF3C4';
-    fctx.fill();
-    fctx.lineWidth = 1; fctx.strokeStyle = 'rgba(255,255,255,.9)';
-    fctx.stroke();
-    fctx.restore();
+    if(p.kind === 'star'){
+      fctx.save();
+      fctx.globalAlpha = Math.min(1, k*1.5);
+      fctx.translate(p.x,p.y); fctx.rotate(p.rot);
+      starPath(fctx, p.size*(0.6+0.4*k));
+      fctx.fillStyle = '#FFF3C4';
+      fctx.fill();
+      fctx.lineWidth = 1; fctx.strokeStyle = 'rgba(255,255,255,.9)';
+      fctx.stroke();
+      fctx.restore();
+    }else if(p.kind === 'shard'){
+      fctx.save();
+      fctx.globalAlpha = Math.min(1, k*2);
+      fctx.translate(p.x,p.y); fctx.rotate(p.rot);
+      fctx.beginPath();
+      fctx.moveTo(p.poly[0][0], p.poly[0][1]);
+      for(let i=1;i<p.poly.length;i++) fctx.lineTo(p.poly[i][0], p.poly[i][1]);
+      fctx.closePath();
+      fctx.fillStyle = '#F7F5EF';
+      fctx.fill();
+      fctx.lineWidth = 2; fctx.strokeStyle = '#4A453B';
+      fctx.lineJoin = 'round';
+      fctx.stroke();
+      fctx.restore();
+    }else if(p.kind === 'dust'){
+      fctx.save();
+      fctx.globalAlpha = Math.min(1, k*1.6)*0.7;
+      fctx.fillStyle = '#9A9284';
+      fctx.beginPath();
+      fctx.arc(p.x, p.y, p.size*(0.5+0.5*k), 0, Math.PI*2);
+      fctx.fill();
+      fctx.restore();
+    }else if(p.kind === 'fall'){
+      fctx.save();
+      fctx.globalAlpha = Math.min(1, k*1.8);
+      fctx.translate(p.x, p.y);
+      fctx.rotate(p.rot);
+      drawStone(fctx, p.t, p.s, p.r, 0, 0, L.pxPerCm, false);
+      fctx.restore();
+    }
   }
+
   if(drag){
-    drawStone(fctx, drag.stone.t, drag.stone.s, drag.stone.r,
-              drag.px, drag.py, L.pxPerCm, true);
+    let ox = 0, oy = 0, sc = 1.06, k = 0;
+    if(drag.shaking){
+      k = Math.min(1, drag.shakeT/SHAKE_DURATION);
+      const amp = 2 + 13*k;
+      ox = (Math.random()-0.5)*amp*2;
+      oy = (Math.random()-0.5)*amp*2;
+      sc = 1.06 + 0.05*Math.sin(drag.shakeT*42);
+    }
+    fctx.save();
+    fctx.translate(drag.px+ox, drag.py+oy);
+    fctx.scale(sc, sc);
+    drawStone(fctx, drag.stone.t, drag.stone.s, drag.stone.r, 0, 0, L.pxPerCm, true);
+    if(drag.shaking) drawCracks(fctx, drag.stone, k);
+    fctx.restore();
   }
 }
 
@@ -898,7 +1208,7 @@ function onDown(e){
     const p = PALETTE[chip.dataset.idx|0];
     const st = { t:p.type, r:p.rot, x:0, y:0, s:nextSeed++ };
     drag = { stone:st, fromBoard:false, px:px, py:py, grabX:0, grabY:0,
-             startX:px, startY:py, moved:false, chip:chip };
+             startX:px, startY:py, moved:false, held:0, shaking:false, shakeT:0 };
     Audio_.sePick();
     e.preventDefault();
     startLoop();
@@ -909,10 +1219,11 @@ function onDown(e){
     const st = hitStone(px,py);
     if(st){
       const s = L.boardSize;
+      st.a = null;
       drag = { stone:st, fromBoard:true, px:px, py:py,
                grabX:(px - L.boardX) - st.x*s,
                grabY:(py - L.boardY) - st.y*s,
-               startX:px, startY:py, moved:false };
+               startX:px, startY:py, moved:false, held:0, shaking:false, shakeT:0 };
       // 一番手前へ
       const i = stones.indexOf(st);
       if(i>=0){ stones.splice(i,1); stones.push(st); }
@@ -929,8 +1240,11 @@ function onMove(e){
   e.preventDefault();
   drag.px = e.clientX; drag.py = e.clientY;
   if(Math.hypot(drag.px-drag.startX, drag.py-drag.startY) > 6) drag.moved = true;
-  if(drag.moved) spawnStars(drag.px, drag.py, S.star===2 ? 3 : (S.star===1 ? 1 : 0));
-  toolEl.classList.toggle('drop-target', drag.moved && !inBoard(drag.px,drag.py));
+  if(drag.moved && !drag.shaking){
+    spawnStars(drag.px, drag.py, S.star===2 ? 3 : (S.star===1 ? 1 : 0));
+  }
+  toolEl.classList.toggle('drop-target',
+    drag.moved && !drag.shaking && !inBoard(drag.px,drag.py));
 }
 
 function onUp(e){
@@ -938,9 +1252,20 @@ function onUp(e){
   const d = drag;
   drag = null;
   toolEl.classList.remove('drop-target');
+  Audio_.stopRumble();
 
   const s = L.boardSize;
-  let px = d.px, py = d.py;
+  const px = d.px, py = d.py;
+
+  // ボードの石を とんとん → しずくの向きを変える（「まわす」のとき）
+  if(d.fromBoard && !d.moved && S.droprot && d.stone.t === 'drop'){
+    d.stone.r = (d.stone.r + Math.PI/4) % (Math.PI*2);
+    bounce(d.stone);
+    Audio_.seTurn();
+    spawnStars(px, py, S.star ? 4 : 0);
+    saveStones(); drawBoard(); startLoop();
+    return;
+  }
 
   // パレットを軽く叩いただけ → ボードの中ほどに置く
   if(!d.fromBoard && !d.moved){
@@ -949,7 +1274,9 @@ function onUp(e){
     d.stone.x = clamp(0.5 + (Math.random()-0.5)*0.3, m, 1-m);
     d.stone.y = clamp(0.5 + (Math.random()-0.5)*0.3, m, 1-m);
     stones.push(d.stone);
-    Audio_.sePlace(); spawnStars(L.boardX+d.stone.x*s, L.boardY+d.stone.y*s, S.star?6:0);
+    bounce(d.stone);
+    Audio_.sePlace();
+    spawnStars(L.boardX+d.stone.x*s, L.boardY+d.stone.y*s, S.star?6:0);
     saveStones(); drawBoard(); startLoop();
     return;
   }
@@ -962,7 +1289,9 @@ function onUp(e){
     d.stone.x = clamp(lx, m, 1-m);
     d.stone.y = clamp(ly, m, 1-m);
     if(!d.fromBoard) stones.push(d.stone);
+    bounce(d.stone);
     Audio_.sePlace();
+    spawnStars(px, py, S.star?4:0);
   }else{
     // 道具置き場へ戻す＝消す
     if(d.fromBoard){
@@ -1012,6 +1341,10 @@ if(window.claude && typeof window.claude.use === 'function'){
 
 function doSave(){
   Audio_.seSave();
+  shineEl.classList.remove('on');
+  void shineEl.offsetWidth;          // アニメーションを巻き戻す
+  shineEl.classList.add('on');
+  setTimeout(function(){ shineEl.classList.remove('on'); }, 900);
   const canvas = renderExport(1600);
   const url = canvas.toDataURL('image/png');     // ここまで同期。共有の操作をのがさない
   const blob = dataUrlToBlob(url);
@@ -1059,8 +1392,25 @@ function showSaveBox(url, name){
    画面きりかえ
    =================================================================== */
 let started = false;
-function show(id){ document.getElementById(id).hidden = false; }
-function hide(id){ document.getElementById(id).hidden = true; }
+const fadeTimers = {};
+function show(id){
+  const el = document.getElementById(id);
+  clearTimeout(fadeTimers[id]);
+  el.classList.remove('out');
+  el.classList.add('in');
+  el.hidden = false;
+}
+function hide(id){
+  const el = document.getElementById(id);
+  if(el.hidden) return;
+  el.classList.remove('in');
+  el.classList.add('out');
+  clearTimeout(fadeTimers[id]);
+  fadeTimers[id] = setTimeout(function(){
+    el.hidden = true;
+    el.classList.remove('out');
+  }, 250);
+}
 
 function syncSegs(){
   document.querySelectorAll('.seg').forEach(function(seg){
@@ -1082,6 +1432,7 @@ document.querySelectorAll('.seg').forEach(function(seg){
     Audio_.init(); Audio_.resume();
     if(key === 'bgm'){ S.bgm && started ? Audio_.startBgm() : Audio_.stopBgm(); }
     if(key === 'se' && S.se) Audio_.sePick();
+    if(key === 'droprot'){ buildPalette(); drawBoard(); }
     if(key === 'star' && S.star){
       const r = seg.getBoundingClientRect();
       spawnStars(r.left+r.width/2, r.top+r.height/2, S.star===2?14:6);
@@ -1093,6 +1444,7 @@ document.querySelectorAll('.seg').forEach(function(seg){
 document.getElementById('btn-start').addEventListener('click', function(){
   started = true;
   hide('title');
+  drawBoard();
   Audio_.init(); Audio_.resume();
   if(S.bgm) Audio_.startBgm();
 });
@@ -1108,8 +1460,10 @@ document.getElementById('btn-settings-close').addEventListener('click', function
 document.getElementById('btn-clear').addEventListener('click', function(){ show('confirm'); });
 document.getElementById('btn-cancel').addEventListener('click', function(){ hide('confirm'); });
 document.getElementById('btn-do-clear').addEventListener('click', function(){
+  hide('confirm');
+  if(stones.length) spawnFallAll();
   stones = [];
-  saveStones(); drawBoard(); hide('confirm');
+  saveStones(); drawBoard(); startLoop();
   Audio_.seClear();
 });
 document.getElementById('btn-save').addEventListener('click', doSave);
