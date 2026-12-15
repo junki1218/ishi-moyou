@@ -213,6 +213,12 @@
     gap:26px;width:min(74vw,520px);
     padding:12px 18px;border-radius:18px;background:rgba(255,255,255,.45);
   }
+  /* せってい は項目が多いので、少し詰めて、足りなければ縦に送る */
+  #settings .panel{
+    gap:14px;padding:26px 34px;
+    max-height:calc(100dvh - 24px);overflow-y:auto;
+  }
+  #settings .setting{padding:10px 18px;}
   .setting .name{font-size:clamp(19px,2.8vh,26px);letter-spacing:.1em;font-weight:700;}
   .seg{display:flex;gap:6px;background:rgba(120,105,80,.18);padding:5px;border-radius:14px;}
   .seg button{
@@ -298,6 +304,12 @@
       <span class="name">しずくの むき</span>
       <div class="seg" data-key="droprot">
         <button data-v="1">まわす</button><button data-v="0">えらぶ</button>
+      </div>
+    </div>
+    <div class="setting">
+      <span class="name">いしが われる</span>
+      <div class="seg" data-key="crack">
+        <button data-v="1">あり</button><button data-v="0">なし</button>
       </div>
     </div>
     <div class="setting">
@@ -691,7 +703,7 @@ const Audio_ = {
 /* ===================================================================
    設定・保存データ
    =================================================================== */
-const S = { bgm:true, se:true, star:1, droprot:true };
+const S = { bgm:true, se:true, star:1, droprot:true, crack:true };
 let stones = [];
 let nextSeed = 1;
 
@@ -701,6 +713,7 @@ function loadAll(){
     if(s){
       S.bgm = !!s.bgm; S.se = !!s.se; S.star = (s.star|0);
       S.droprot = (s.droprot === undefined) ? true : !!s.droprot;
+      S.crack   = (s.crack   === undefined) ? true : !!s.crack;
     }
   }catch(e){}
   try{
@@ -1063,7 +1076,7 @@ function startLoop(){
     // 持ち続けている時間を数える
     if(drag){
       drag.held += dt;
-      if(!drag.shaking && drag.held >= HOLD_BEFORE_SHAKE){
+      if(S.crack && !drag.shaking && drag.held >= HOLD_BEFORE_SHAKE){
         drag.shaking = true; drag.shakeT = 0;
         Audio_.startRumble();
       }
@@ -1315,9 +1328,21 @@ function renderExport(sizePx){
   const x = c.getContext('2d');
   x.fillStyle = '#FFFFFF';
   x.fillRect(0,0,sizePx,sizePx);
-  const ppc = sizePx/CM_BOARD;
+
+  // そのまま A4 に伸びてしまわないように、まわりに余白をとり、
+  // 9cm の正方形のふちを線で描く（この線で切れば実物と同じ大きさになる）
+  const pad   = Math.round(sizePx*0.055);   // プリンタの端切れ対策の余白
+  const inner = sizePx - pad*2;             // ここが 9cm 四方
+  const ppc   = inner/CM_BOARD;
+
+  const lw = Math.max(2, Math.round(sizePx*0.0038));
+  x.lineWidth   = lw;
+  x.strokeStyle = '#3C352C';
+  x.lineJoin    = 'miter';
+  x.strokeRect(pad + lw/2, pad + lw/2, inner - lw, inner - lw);
+
   for(const st of stones){
-    drawStone(x, st.t, st.s, st.r, st.x*sizePx, st.y*sizePx, ppc, false);
+    drawStone(x, st.t, st.s, st.r, pad + st.x*inner, pad + st.y*inner, ppc, false);
   }
   return c;
 }
