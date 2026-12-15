@@ -906,6 +906,23 @@ const Audio_ = {
     }catch(e){}
   },
   seSprout(){ this.tone(880, 0.22, 'sine', 0.10, 1320); },
+  /* 池に水が満ちる音（低いトーン＋ローパスノイズ） */
+  sePond(){
+    if(!this.ctx || !S.se) return;
+    this.tone(220, 0.58, 'sine', 0.14, 155);
+    const t = this.ctx.currentTime, dur = 0.62;
+    const n = Math.floor(this.ctx.sampleRate*dur);
+    const buf = this.ctx.createBuffer(1, n, this.ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for(let i=0;i<n;i++) d[i] = (Math.random()*2-1)*Math.sin((i/n)*Math.PI);
+    const src = this.ctx.createBufferSource(); src.buffer = buf;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass'; lp.frequency.setValueAtTime(520, t);
+    lp.frequency.linearRampToValueAtTime(240, t+dur); lp.Q.value = 0.7;
+    const g = this.ctx.createGain(); g.gain.value = 0.14;
+    src.connect(lp); lp.connect(g); g.connect(this.seGain);
+    src.start(t);
+  },
   /* ころころ：木の音を だんだん ゆっくりにして鳴らす */
   seRoll(dur){
     if(!this.ctx || !S.se) return;
@@ -1684,6 +1701,12 @@ const PL = {
   LIGHT:  13.00,                   // だんだん 明るく もどる
   FADE:   19.60, END: 21.90        // できあがりを しばらく 見せてから 消える
 };
+const POND = {
+  FILL0: 1.40, FILL1: 5.20,        // 水が じわじわ 満ちる
+  VINE:  2.80,                     // まれに出る 蔦
+  FISH:  5.60,                     // 魚影が 現れはじめる
+  ALGAE: 6.00                      // 水面に 藻が 張りはじめる
+};
 
 /* 草の種類。葉のかたちと色をかえて「いろいろ生えてきた」ようにする */
 const SPECIES = [
@@ -1731,6 +1754,8 @@ function startPlanter(){
   if(document.querySelector('.screen:not([hidden])')) return;
   const bs = L.boardSize, ppc = L.pxPerCm;
   const rng = mulberry32(((Math.random()*1e9)|0) >>> 0);
+  const q = new URLSearchParams(location.search).get('pond');   // 検品用の口
+  const pond = q === '1' ? true : (q === '0' ? false : rng() < 0.20);
   const shapes = stones.map(stoneShape);
 
   // 石をいったん1枚の絵にしておく（毎こま 石を描き直さないため）
@@ -1742,31 +1767,35 @@ function startPlanter(){
   for(const st of stones) drawStone(bx, st.t, st.s, st.r, st.x*bs, st.y*bs, ppc, false);
 
   for(const st of stones) st.roll = null;     // ころがり中なら 置き場所に すえる
-  const pl = { t:0, rng:rng, shapes:shapes, base:base, bs:bs, ppc:ppc,
+  const pl = { t:0, rng:rng, pond:pond, shapes:shapes, base:base, bs:bs, ppc:ppc,
                seeds:[], vines:[], sprouts:[], bugs:[], drops:[], ripples:[],
+               algae:[], fish:[], glints:[], pondVine:null, pondSe:false,
+               pondCv:null, pondCtx:null, pondImg:null,
                fade:1, rainOff:false, chimes:0 };
 
-  // 種：石のないところへ ばらまく
-  const want = 5 + Math.floor(rng()*3);
-  for(let tries=0; tries<700 && pl.seeds.length<want; tries++){
-    // 半分は 石のそばに まく（蔦が すぐ巻きつけるように）
-    let x, y;
-    if(shapes.length && pl.seeds.length < want*0.6 && tries < 400){
-      const sh = shapes[Math.floor(rng()*shapes.length)];
-      const a  = rng()*Math.PI*2, d = sh.max + ppc*(0.30+rng()*0.55);
-      x = sh.cx + Math.cos(a)*d; y = sh.cy + Math.sin(a)*d;
-      if(x < bs*0.05 || y < bs*0.05 || x > bs*0.95 || y > bs*0.95) continue;
-    }else{
-      x = bs*(0.07+rng()*0.86); y = bs*(0.07+rng()*0.86);
+  if(!pond){
+    // 種：石のないところへ ばらまく
+    const want = 5 + Math.floor(rng()*3);
+    for(let tries=0; tries<700 && pl.seeds.length<want; tries++){
+      // 半分は 石のそばに まく（蔦が すぐ巻きつけるように）
+      let x, y;
+      if(shapes.length && pl.seeds.length < want*0.6 && tries < 400){
+        const sh = shapes[Math.floor(rng()*shapes.length)];
+        const a  = rng()*Math.PI*2, d = sh.max + ppc*(0.30+rng()*0.55);
+        x = sh.cx + Math.cos(a)*d; y = sh.cy + Math.sin(a)*d;
+        if(x < bs*0.05 || y < bs*0.05 || x > bs*0.95 || y > bs*0.95) continue;
+      }else{
+        x = bs*(0.07+rng()*0.86); y = bs*(0.07+rng()*0.86);
+      }
+      if(blocked(pl, x, y, ppc*0.22)) continue;
+      let near = false;
+      for(const sd of pl.seeds) if(Math.hypot(sd.x-x, sd.y-y) < bs*0.14) near = true;
+      if(near) continue;
+      pl.seeds.push({ x:x, y:y, sp: Math.floor(rng()*SPECIES.length),
+                      at: PL.SEED0 + rng()*PL.SEEDSPAN,
+                      vineAt: PL.VINE + rng()*1.8, sprouted:false,
+                      r: ppc*(0.055+rng()*0.030) });
     }
-    if(blocked(pl, x, y, ppc*0.22)) continue;
-    let near = false;
-    for(const sd of pl.seeds) if(Math.hypot(sd.x-x, sd.y-y) < bs*0.14) near = true;
-    if(near) continue;
-    pl.seeds.push({ x:x, y:y, sp: Math.floor(rng()*SPECIES.length),
-                    at: PL.SEED0 + rng()*PL.SEEDSPAN,
-                    vineAt: PL.VINE + rng()*1.8, sprouted:false,
-                    r: ppc*(0.055+rng()*0.030) });
   }
 
   // 苔：石ごとに 2〜4 か所
@@ -1795,9 +1824,9 @@ function startPlanter(){
     }
   }
 
-  // 石から出る 草花
+  // 石から出る 草花（池では石1つに0〜1個と控えめに）
   for(const sh of shapes){
-    const n = 1 + Math.floor(rng()*2);
+    const n = pond ? (rng() < 0.55 ? 1 : 0) : (1 + Math.floor(rng()*2));
     for(let i=0;i<n;i++){
       let a = 0;
       for(let k=0;k<24;k++){ a = rng()*Math.PI*2; if(Math.sin(a + sh.rot) < 0.30) break; }
@@ -1815,22 +1844,108 @@ function startPlanter(){
     }
   }
 
-  // 虫たち：石のない所に置く
-  const nb = 11 + Math.floor(rng()*6);
-  for(let i=0;i<nb && pl.bugs.length<nb; i++){
-    let x=0, y=0, ok=false;
-    for(let k=0;k<60 && !ok;k++){
-      x = bs*(0.06+rng()*0.88); y = bs*(0.06+rng()*0.88);
-      ok = !blocked(pl, x, y, ppc*0.30);
+  if(!pond){
+    // 虫たち：石のない所に置く
+    const nb = 11 + Math.floor(rng()*6);
+    for(let i=0;i<nb && pl.bugs.length<nb; i++){
+      let x=0, y=0, ok=false;
+      for(let k=0;k<60 && !ok;k++){
+        x = bs*(0.06+rng()*0.88); y = bs*(0.06+rng()*0.88);
+        ok = !blocked(pl, x, y, ppc*0.30);
+      }
+      if(!ok) continue;
+      const r = rng();
+      const kind = r < 0.74 ? 'ant' : (r < 0.88 ? 'dango' : 'tento');
+      pl.bugs.push({ kind:kind, x:x, y:y, a: rng()*Math.PI*2,
+                     sz: ppc*(kind==='ant' ? 0.36+rng()*0.12 : (kind==='dango' ? 0.30+rng()*0.08 : 0.26+rng()*0.06)),
+                     v:  ppc*(kind==='ant' ? 0.9+rng()*0.7 : (kind==='dango' ? 0.34+rng()*0.2 : 0.5+rng()*0.3)),
+                     ph: rng()*9, at: PL.BUG + rng()*4.0,
+                     dots: [rng(), rng(), rng(), rng()] });
     }
-    if(!ok) continue;
-    const r = rng();
-    const kind = r < 0.74 ? 'ant' : (r < 0.88 ? 'dango' : 'tento');
-    pl.bugs.push({ kind:kind, x:x, y:y, a: rng()*Math.PI*2,
-                   sz: ppc*(kind==='ant' ? 0.36+rng()*0.12 : (kind==='dango' ? 0.30+rng()*0.08 : 0.26+rng()*0.06)),
-                   v:  ppc*(kind==='ant' ? 0.9+rng()*0.7 : (kind==='dango' ? 0.34+rng()*0.2 : 0.5+rng()*0.3)),
-                   ph: rng()*9, at: PL.BUG + rng()*4.0,
-                   dots: [rng(), rng(), rng(), rng()] });
+  }else{
+    // 池のゆらぎ用オフスクリーン（96x96）
+    const pcv = document.createElement('canvas');
+    pcv.width = 96; pcv.height = 96;
+    const pctx = pcv.getContext('2d');
+    pl.pondCv = pcv; pl.pondCtx = pctx;
+    pl.pondImg = pctx.createImageData(96, 96);
+
+    // 水面のきらめき（20本）
+    for(let i=0;i<20;i++){
+      pl.glints.push({
+        x: bs*(0.06+rng()*0.88), y: bs*(0.06+rng()*0.88),
+        len: ppc*(0.35+rng()*0.75), ph: rng()*Math.PI*2, spd: 0.6+rng()*0.9
+      });
+    }
+
+    // 石のふちが水に浸る区間（1石につき 1〜3区間、周の 5〜20%）
+    for(const sh of shapes){
+      sh.wet = [];
+      const nw = 1 + Math.floor(rng()*3);
+      for(let i=0;i<nw;i++){
+        const from = rng()*Math.PI*2;
+        const span = Math.PI*2*(0.05 + rng()*0.15);
+        sh.wet.push({ from:from, to:from+span, w: ppc*(0.06 + rng()*0.08) });
+      }
+    }
+
+    // 藻（8〜14枚、水面に浮かぶので石の上も可）
+    const na = 8 + Math.floor(rng()*7);
+    for(let i=0;i<na;i++){
+      const r = ppc*(0.35 + rng()*0.55);
+      const wf = wobble((rng()*1e9)|0, 0.30);
+      const pts = [];
+      const np = 40;
+      for(let j=0;j<np;j++){
+        const u = j/np, a = u*Math.PI*2, rr = r*wf(u);
+        pts.push([Math.cos(a)*rr, Math.sin(a)*rr]);
+      }
+      const mix = rng();
+      const cr = Math.round(84 + (110-84)*mix);
+      const cg = Math.round(138 + (160-138)*mix);
+      const cb = Math.round(84 + (90-84)*mix);
+      const ca = (0.20 + 0.08*rng()).toFixed(3);
+      pl.algae.push({
+        x: bs*(0.08+rng()*0.84), y: bs*(0.08+rng()*0.84),
+        path: pathFrom(pts), rot: rng()*Math.PI*2,
+        col: 'rgba('+cr+','+cg+','+cb+','+ca+')',
+        ph: rng()*Math.PI*2, k:0,
+        at: POND.ALGAE + rng()*3.5, spd: 0.16 + rng()*0.18
+      });
+    }
+
+    // 魚影（5〜9匹、石を避けて板の内側に配置）
+    const nf = 5 + Math.floor(rng()*5);
+    for(let i=0;i<nf;i++){
+      const len = ppc*(0.50 + rng()*0.40);
+      const edge = len*0.55;
+      let x=0, y=0, ok=false;
+      for(let k=0;k<200 && !ok;k++){
+        const pad = k < 120 ? len*0.42 : (k < 170 ? len*0.25 : len*0.08);
+        x = edge + rng()*Math.max(1, bs - edge*2);
+        y = edge + rng()*Math.max(1, bs - edge*2);
+        if(x < len*0.5 || y < len*0.5 || x > bs-len*0.5 || y > bs-len*0.5) continue;
+        ok = !blocked(pl, x, y, pad);
+      }
+      if(!ok) continue;
+      pl.fish.push({
+        x:x, y:y, a: rng()*Math.PI*2,
+        len: len, base: ppc*(0.75 + rng()*0.65),
+        depth: 0.70 + rng()*0.30,
+        ph: rng()*9, boost:0,
+        at: POND.FISH + rng()*3.5
+      });
+    }
+
+    // 池の蔦：ほとんど生えない（rng() < 0.45 で石のふちから1本だけ・長さ半分）
+    if(shapes.length && rng() < 0.45){
+      const sh = shapes[Math.floor(rng()*shapes.length)];
+      const a = rng()*Math.PI*2;
+      const rr = shapeR(sh, a) + ppc*0.06;
+      const vx = Math.max(ppc*0.2, Math.min(bs - ppc*0.2, sh.cx + Math.cos(a)*rr));
+      const vy = Math.max(ppc*0.2, Math.min(bs - ppc*0.2, sh.cy + Math.sin(a)*rr));
+      pl.pondVine = { x:vx, y:vy, a:a, sp: Math.floor(rng()*SPECIES.length), at: POND.VINE + rng()*1.6, done:false };
+    }
   }
 
   planter = pl;
@@ -1958,6 +2073,18 @@ function stepPlanter(dt){
   if(t >= PL.END){ endPlanter(); return; }
   if(!pl.rainOff && t >= PL.RAIN_OUT){ pl.rainOff = true; Audio_.fadeRain(0, PL.RAIN_GONE-PL.RAIN_OUT); }
 
+  // 池：水が満ちる音・まれに出る蔦
+  if(pl.pond){
+    if(!pl.pondSe && t >= POND.FILL0){ pl.pondSe = true; Audio_.sePond(); }
+    if(pl.pondVine && !pl.pondVine.done && t >= pl.pondVine.at){
+      pl.pondVine.done = true;
+      const pv = pl.pondVine;
+      const v = newVine(pl, pv.x, pv.y, pv.a, pv.sp, 2);
+      v.maxLen *= 0.5;
+      pl.vines.push(v);
+    }
+  }
+
   // 種が芽を出す
   for(const sd of pl.seeds){
     if(sd.sprouted || t < sd.vineAt) continue;
@@ -1966,7 +2093,7 @@ function stepPlanter(dt){
     for(let i=0;i<n;i++){
       pl.vines.push(newVine(pl, sd.x, sd.y, pl.rng()*Math.PI*2, sd.sp, 0));
     }
-    if(pl.chimes < 5){ pl.chimes++; Audio_.seSprout(); }
+    if(!pl.pond && pl.chimes < 5){ pl.chimes++; Audio_.seSprout(); }
   }
   for(const v of pl.vines) growVine(pl, v, dt);
   for(const v of pl.vines) for(const lf of v.leaves) if(lf.k < 1) lf.k = Math.min(1, lf.k + dt*2.2);
@@ -1983,6 +2110,13 @@ function stepPlanter(dt){
   }
   // 虫
   for(const b of pl.bugs) stepBug(pl, b, dt);
+  // 池：藻と魚影
+  if(pl.pond){
+    for(const al of pl.algae){
+      if(t >= al.at && al.k < 1) al.k = Math.min(1, al.k + dt*al.spd);
+    }
+    for(const fi of pl.fish) stepFish(pl, fi, dt);
+  }
 
   // 雨つぶ
   const vw = window.innerWidth, vh = window.innerHeight;
@@ -2029,6 +2163,36 @@ function stepBug(pl, b, dt){
   if(nx < b.sz*0.6 || ny < b.sz*0.6 || nx > pl.bs-b.sz*0.6 || ny > pl.bs-b.sz*0.6) return;
   if(blocked(pl, nx, ny, b.sz*0.55)) return;            // 石には のらない
   b.x = nx; b.y = ny;
+}
+
+/* --- 魚影の操舵（石と板のふちを避けてなめらかに泳ぐ） --- */
+function stepFish(pl, f, dt){
+  if(pl.t < f.at) return;
+  f.ph += dt;
+  if(f.boost > 0) f.boost = Math.max(0, f.boost - dt);
+  else if(pl.rng() < dt*0.25) f.boost = 0.5;
+  const v = f.base*(0.55 + 0.45*Math.sin(f.ph*2.2))*(f.boost > 0 ? 1.8 : 1);
+  const edge = f.len*0.5, pad = f.len*0.35;
+  const look = Math.max(f.len*0.8, v*dt*10);
+  const offs = [0, 0.3,-0.3, 0.7,-0.7, 1.2,-1.2, 1.9,-1.9, 2.7,-2.7, Math.PI];
+  let pick = null;
+  for(const o of offs){
+    const na = f.a + o + (o===0 ? (pl.rng()-0.5)*1.2*dt : 0);
+    const nx = f.x + Math.cos(na)*look, ny = f.y + Math.sin(na)*look;
+    if(nx < edge || ny < edge || nx > pl.bs-edge || ny > pl.bs-edge) continue;
+    if(blocked(pl, nx, ny, pad)) continue;
+    const hx = f.x + Math.cos(na)*look*0.5, hy = f.y + Math.sin(na)*look*0.5;
+    if(blocked(pl, hx, hy, pad*0.85)) continue;
+    pick = o; break;
+  }
+  if(pick === null){ f.a += 2.6*dt; return; }
+  const lim = 4.5*dt;
+  f.a += Math.max(-lim, Math.min(lim, pick)) + (pl.rng()-0.5)*0.8*dt;
+  const nx = f.x + Math.cos(f.a)*v*dt, ny = f.y + Math.sin(f.a)*v*dt;
+  if(nx < edge || ny < edge || nx > pl.bs-edge || ny > pl.bs-edge) return;
+  if(blocked(pl, nx, ny, f.len*0.30)) return;
+  if(blocked(pl, nx, ny, 0)) return;
+  f.x = nx; f.y = ny;
 }
 
 /* --- 苔は板（石の絵）の上に描く --- */
@@ -2169,11 +2333,22 @@ function drawVine(ctx, v){
 }
 
 /* --- 石から出る 草花 --- */
-function drawSprout(ctx, s){
+function drawSprout(ctx, s, pond){
   if(s.k <= 0) return;
   const sp = SPECIES[s.sp];
   const k = s.k*s.k*(3-2*s.k);
   const len = s.len*k;
+  if(pond){
+    // 水から出ている感じの根元のにじみ
+    const gr = Math.max(4, s.len*0.26*k);
+    const rad = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, gr);
+    rad.addColorStop(0, 'rgba(130,192,202,0.48)');
+    rad.addColorStop(1, 'rgba(130,192,202,0)');
+    ctx.fillStyle = rad;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, gr, 0, Math.PI*2);
+    ctx.fill();
+  }
   const tx = s.x + Math.cos(s.dir)*len, ty = s.y + Math.sin(s.dir)*len;
   const mx = s.x + Math.cos(s.dir)*len*0.5 + Math.cos(s.dir+Math.PI/2)*len*s.curl*0.5;
   const my = s.y + Math.sin(s.dir)*len*0.5 + Math.sin(s.dir+Math.PI/2)*len*s.curl*0.5;
@@ -2268,6 +2443,162 @@ function drawBug(ctx, b, t){
   ctx.restore();
 }
 
+/* --- 池（水・深さのゆらぎ・石の浅瀬・濡れ縁・水面のきらめき） --- */
+function drawPond(ctx, pl, t){
+  const f = pl.fade;
+  const baseIn = ramp(t, PL.RAIN_IN, POND.FILL0);
+  if(baseIn <= 0.002) return;
+  const fill = ramp(t, POND.FILL0, POND.FILL1);
+  const a = baseIn*(0.10 + 0.17*fill);
+
+  // 1) 青緑の半透明（石が底に透けて見える濃さ）
+  ctx.save();
+  ctx.globalAlpha = f;
+  ctx.fillStyle = 'rgba(74,118,124,'+a.toFixed(3)+')';
+  ctx.fillRect(0, 0, pl.bs, pl.bs);
+
+  // 2) 深さのゆらぎ（96x96 オフスクリーンを拡大）
+  if(pl.pondImg && pl.pondCtx){
+    const W = 96, H = 96, d = pl.pondImg.data;
+    const t1 = t*0.55, t2 = t*0.38, t3 = t*0.72;
+    for(let y=0;y<H;y++){
+      const yn = y/H*Math.PI*2;
+      for(let x=0;x<W;x++){
+        const xn = x/W*Math.PI*2;
+        const v = Math.sin(xn*1.5 + t1)*0.45
+                + Math.sin(yn*1.8 - t2 + xn*0.6)*0.35
+                + Math.sin((xn - yn)*2.3 + t3)*0.20;
+        const idx = (y*W + x)*4;
+        if(v >= 0){
+          d[idx]=190; d[idx+1]=232; d[idx+2]=235;
+          d[idx+3] = Math.round(v*26);
+        }else{
+          d[idx]=34; d[idx+1]=66; d[idx+2]=72;
+          d[idx+3] = Math.round(-v*28);
+        }
+      }
+    }
+    pl.pondCtx.putImageData(pl.pondImg, 0, 0);
+    ctx.globalAlpha = f*baseIn*(0.45 + 0.55*fill);
+    ctx.drawImage(pl.pondCv, 0, 0, pl.bs, pl.bs);
+  }
+
+  // 3) 石の上だけ少し明るく（浅く見せる）
+  ctx.globalAlpha = f;
+  const shallowA = (0.05*baseIn*(0.4 + 0.6*fill)).toFixed(3);
+  ctx.fillStyle = 'rgba(255,255,255,'+shallowA+')';
+  for(const sh of pl.shapes){
+    ctx.save();
+    ctx.translate(sh.cx, sh.cy);
+    ctx.rotate(sh.rot);
+    ctx.fill(sh.g.path);
+    ctx.restore();
+  }
+
+  // 4) 石のふちが水に浸る（周の5〜20%の区間だけ内側へ帯＋外側にじみ）
+  if(fill > 0.01){
+    ctx.save();
+    ctx.fillStyle = 'rgba(120,170,180,'+(0.45*fill).toFixed(3)+')';
+    ctx.shadowColor = 'rgba(120,170,180,'+(0.35*fill).toFixed(3)+')';
+    ctx.shadowBlur = 2;
+    const step = Math.PI/180;
+    for(const sh of pl.shapes){
+      if(!sh.wet || !sh.wet.length) continue;
+      for(const seg of sh.wet){
+        const bw = seg.w*fill;
+        if(bw < 0.5) continue;
+        const steps = Math.max(4, Math.ceil((seg.to - seg.from)/step));
+        ctx.beginPath();
+        for(let i=0;i<=steps;i++){
+          const th = seg.from + (seg.to - seg.from)*(i/steps);
+          const r = shapeR(sh, th);
+          const ox = sh.cx + Math.cos(th)*r, oy = sh.cy + Math.sin(th)*r;
+          if(i===0) ctx.moveTo(ox, oy); else ctx.lineTo(ox, oy);
+        }
+        for(let i=steps;i>=0;i--){
+          const th = seg.from + (seg.to - seg.from)*(i/steps);
+          const r = Math.max(0, shapeR(sh, th) - bw);
+          ctx.lineTo(sh.cx + Math.cos(th)*r, sh.cy + Math.sin(th)*r);
+        }
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  // 5) 水面のきらめき（20本の細い白線をゆっくり左右に揺らす）
+  ctx.globalAlpha = f*baseIn*(0.06 + 0.06*fill);
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = Math.max(1, pl.ppc*0.024);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  for(const gl of pl.glints){
+    const gx = gl.x + Math.sin(t*gl.spd + gl.ph)*pl.ppc*0.18;
+    ctx.moveTo(gx - gl.len*0.5, gl.y);
+    ctx.lineTo(gx + gl.len*0.5, gl.y);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+/* --- 藻（水面に漂う不定形のかたまり・輪郭線なし） --- */
+function drawAlgae(ctx, al, t, pl){
+  if(al.k <= 0) return;
+  const k = al.k*al.k*(3-2*al.k);
+  const dx = Math.sin(t*0.35 + al.ph)*pl.ppc*0.10;
+  const dy = Math.cos(t*0.28 + al.ph*1.3)*pl.ppc*0.06;
+  ctx.save();
+  ctx.translate(al.x + dx, al.y + dy);
+  ctx.rotate(al.rot + Math.sin(t*0.2 + al.ph)*0.08);
+  ctx.scale(k, k);
+  ctx.fillStyle = al.col;
+  ctx.fill(al.path);
+  ctx.restore();
+}
+
+/* --- 魚影（紡錘形＋三角の尾・輪郭線なし・塗りだけ） --- */
+function drawFish(ctx, fi, t, pl){
+  if(t < fi.at) return;
+  const appear = Math.min(1, (t - fi.at)/0.8);
+  const Lf = fi.len*fi.depth;
+  const Wf = Lf*0.30;
+  const wag = Math.sin(fi.ph*7)*0.22;
+  const wobX = Math.sin(t*3 + fi.ph)*pl.ppc*0.03;
+  const wobY = Math.cos(t*2.6 + fi.ph*1.2)*pl.ppc*0.02;
+
+  ctx.save();
+  ctx.translate(fi.x + wobX, fi.y + wobY);
+  ctx.rotate(fi.a);
+  ctx.fillStyle = 'rgba(28,44,46,'+(0.34*fi.depth*appear).toFixed(3)+')';
+
+  // 後半（中心から後ろ）を wag ラジアン曲げた尾の付け根と尾びれ
+  const tailBaseLen = Lf*0.44;
+  const bx = -Math.cos(wag)*tailBaseLen;
+  const by =  Math.sin(wag)*tailBaseLen;
+  const tailLen = Lf*0.24;
+  const tailSpread = Wf*0.62;
+  const wag2 = wag*1.65;
+  const tx = bx - Math.cos(wag2)*tailLen;
+  const ty = by + Math.sin(wag2)*tailLen;
+  const px = -Math.sin(wag2)*tailSpread;
+  const py = -Math.cos(wag2)*tailSpread;
+
+  ctx.beginPath();
+  // 頭〜胴の紡錘形（2次曲線2本）
+  ctx.moveTo(Lf*0.50, 0);
+  ctx.quadraticCurveTo(Lf*0.14, -Wf*0.58, bx, by);
+  // 三角の尾
+  ctx.lineTo(tx + px, ty + py);
+  ctx.lineTo(tx - px, ty - py);
+  ctx.lineTo(bx, by);
+  // 下側の胴から頭へ戻る
+  ctx.quadraticCurveTo(Lf*0.14,  Wf*0.58, Lf*0.50, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
 /* --- 画面ぜんたい（雨・暗がり・草・虫） --- */
 function drawPlanter(ctx, vw, vh){
   const pl = planter; if(!pl) return;
@@ -2296,6 +2627,14 @@ function drawPlanter(ctx, vw, vh){
   ctx.beginPath(); ctx.rect(0, 0, pl.bs, pl.bs); ctx.clip();
   ctx.globalAlpha = f;
 
+  // 池（水・濡れ縁・きらめき・魚影）
+  if(pl.pond){
+    drawPond(ctx, pl, t);
+    ctx.globalAlpha = f;
+    for(const fi of pl.fish) drawFish(ctx, fi, t, pl);
+    ctx.globalAlpha = f;
+  }
+
   // しずくの わ
   if(pl.ripples.length){
     ctx.strokeStyle = 'rgba(150,185,205,.75)';
@@ -2307,6 +2646,11 @@ function drawPlanter(ctx, vw, vh){
       ctx.ellipse(r.x, r.y, r.max*k, r.max*k*0.62, 0, 0, Math.PI*2);
       ctx.stroke();
     }
+    ctx.globalAlpha = f;
+  }
+  // 藻（水面）
+  if(pl.pond){
+    for(const al of pl.algae) drawAlgae(ctx, al, t, pl);
     ctx.globalAlpha = f;
   }
   // 種
@@ -2323,7 +2667,7 @@ function drawPlanter(ctx, vw, vh){
   }
   ctx.globalAlpha = f;
   for(const v of pl.vines) drawVine(ctx, v);
-  for(const s of pl.sprouts) drawSprout(ctx, s);
+  for(const s of pl.sprouts) drawSprout(ctx, s, pl.pond);
   for(const b of pl.bugs) drawBug(ctx, b, t);
   ctx.restore();
   ctx.globalAlpha = 1;
