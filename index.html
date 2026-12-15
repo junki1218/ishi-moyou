@@ -621,6 +621,18 @@ const Audio_ = {
       r.o.stop(t+0.14); r.lfo.stop(t+0.14);
     }catch(e){}
   },
+  seSmash(){
+    this.init();
+    if(!this.ctx || !S.se) return;
+    this.noise(0.65, 560, 0.35, 0.40);
+    this.noise(0.22, 3200, 0.8, 0.24);
+    this.tone(180, 0.75, 'sawtooth', 0.20, 46);
+    const self = this;
+    for(let i=0;i<16;i++){
+      const d = 60 + Math.random()*520;
+      setTimeout(function(){ self.tone(1300+Math.random()*2400, 0.07, 'triangle', 0.07); }, d);
+    }
+  },
   seSave(){  this.tone(784,0.18,'triangle',0.17);
              const self=this; setTimeout(function(){ self.tone(1175,0.30,'triangle',0.17); },150); },
 
@@ -716,26 +728,12 @@ function loadAll(){
       S.crack   = (s.crack   === undefined) ? true : !!s.crack;
     }
   }catch(e){}
-  try{
-    const d = JSON.parse(localStorage.getItem('ishi.stones')||'null');
-    if(Array.isArray(d)){
-      stones = d.filter(function(o){ return o && CM[o.t]; })
-                .map(function(o){ return {t:o.t, r:+o.r||0, x:+o.x, y:+o.y, s:o.s|0}; });
-      for(const st of stones) nextSeed = Math.max(nextSeed, st.s+1);
-    }
-  }catch(e){}
+  // 前の版が置いていった石が残っていたら片付ける
+  try{ localStorage.removeItem('ishi.stones'); }catch(e){}
 }
 let saveTimer = null;
-function saveStones(){
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(function(){
-    try{
-      localStorage.setItem('ishi.stones', JSON.stringify(
-        stones.map(function(o){ return {t:o.t, r:o.r, x:o.x, y:o.y, s:o.s}; })
-      ));
-    }catch(e){}
-  }, 250);
-}
+// 石は持ち越さない。開くたびに白いボードから始める（設定だけは覚える）
+function saveStones(){}
 function saveSettings(){
   try{ localStorage.setItem('ishi.settings', JSON.stringify(S)); }catch(e){}
 }
@@ -963,41 +961,197 @@ function spawnStars(x,y,n){
   trimParticles();
 }
 
-/* 砕けたかけら：石の輪郭を扇形に切り分けて飛ばす */
+/* ===================================================================
+   多角形の道具（面積・重心・慣性モーメント・半平面での切り取り）
+   =================================================================== */
+function polyArea(p){
+  let a = 0;
+  for(let i=0,n=p.length;i<n;i++){
+    const q = p[i], r = p[(i+1)%n];
+    a += q[0]*r[1] - r[0]*q[1];
+  }
+  return a/2;
+}
+function polyCentroid(p){
+  let a=0, cx=0, cy=0;
+  for(let i=0,n=p.length;i<n;i++){
+    const q = p[i], r = p[(i+1)%n];
+    const f = q[0]*r[1] - r[0]*q[1];
+    a += f; cx += (q[0]+r[0])*f; cy += (q[1]+r[1])*f;
+  }
+  a /= 2;
+  if(Math.abs(a) < 1e-9) return [p[0][0], p[0][1], 0];
+  return [cx/(6*a), cy/(6*a), a];
+}
+/* 重心まわりの慣性モーメントを質量で割った値（面密度は一定とみなす） */
+function polyInertiaPerMass(p, c){
+  let num = 0, den = 0;
+  for(let i=0,n=p.length;i<n;i++){
+    const qx = p[i][0]-c[0],        qy = p[i][1]-c[1];
+    const rx = p[(i+1)%n][0]-c[0],  ry = p[(i+1)%n][1]-c[1];
+    const cr = Math.abs(qx*ry - rx*qy);
+    num += cr*(qx*qx + qx*rx + rx*rx + qy*qy + qy*ry + ry*ry);
+    den += cr;
+  }
+  return den > 1e-9 ? num/(6*den) : 1;
+}
+/* 半平面 nx*x + ny*y <= d で切り取る（Sutherland–Hodgman） */
+function clipHalfPlane(poly, nx, ny, d){
+  const out = [];
+  for(let i=0,n=poly.length;i<n;i++){
+    const a = poly[i], b = poly[(i+1)%n];
+    const da = nx*a[0] + ny*a[1] - d;
+    const db = nx*b[0] + ny*b[1] - d;
+    if(da <= 0) out.push(a);
+    if((da < 0 && db > 0) || (da > 0 && db < 0)){
+      const t = da/(da-db);
+      out.push([a[0] + (b[0]-a[0])*t, a[1] + (b[1]-a[1])*t]);
+    }
+  }
+  return out;
+}
+/* ボロノイ分割：種ごとに、他の種との垂直二等分線で元の形を削っていく。
+   割れた石やガラスの破片はこの形に近い（隣り合う破片が隙間なく噛み合う） */
+function voronoiPieces(poly, seeds){
+  const out = [];
+  for(let i=0;i<seeds.length;i++){
+    let cell = poly;
+    for(let j=0;j<seeds.length && cell.length>2;j++){
+      if(i === j) continue;
+      const dx = seeds[j][0]-seeds[i][0], dy = seeds[j][1]-seeds[i][1];
+      const mx = (seeds[i][0]+seeds[j][0])/2, my = (seeds[i][1]+seeds[j][1])/2;
+      cell = clipHalfPlane(cell, dx, dy, dx*mx + dy*my);
+    }
+    if(cell.length > 2 && Math.abs(polyArea(cell)) > 4) out.push(cell);
+  }
+  return out;
+}
+/* ぶつかった所の近くほど細かく割れる（脆性破壊のならい） */
+function fractureSeeds(rng, R, hx, hy, n){
+  const seeds = [];
+  for(let i=0;i<n;i++){
+    const a = rng()*Math.PI*2;
+    const rad = R*Math.pow(rng(), 0.85)*1.05;
+    seeds.push([hx + Math.cos(a)*rad, hy + Math.sin(a)*rad]);
+  }
+  return seeds;
+}
+
+/* 砕けたかけら：ボロノイで割り、剛体として飛ばす */
+const GRAVITY = 2600;    // px/s^2（実寸どおりだと速すぎるので、見える速さに落としてある）
+
 function spawnShards(st, cx, cy){
   const g = geom(st.t, st.s, L.pxPerCm);
-  const pts = g.pts, n = pts.length, WEDGES = 9;
+  // 石の輪郭を、置かれている向きに回したもの
   const cr = Math.cos(st.r), sr = Math.sin(st.r);
-  for(let w=0; w<WEDGES; w++){
-    const i0 = Math.floor(n*w/WEDGES), i1 = Math.floor(n*(w+1)/WEDGES);
-    const poly = [[0,0]];
-    for(let i=i0;i<=i1;i++){
-      const q = pts[i % n];
-      poly.push([q[0]*cr - q[1]*sr, q[0]*sr + q[1]*cr]);
-    }
-    let mx=0, my=0;
-    for(const q of poly){ mx+=q[0]; my+=q[1]; }
-    mx/=poly.length; my/=poly.length;
-    const d = Math.hypot(mx,my) || 1;
-    const sp = 2.0 + Math.random()*2.8;
+  const outline = g.pts.map(function(q){
+    return [q[0]*cr - q[1]*sr, q[0]*sr + q[1]*cr];
+  });
+
+  const rng = mulberry32((st.s*2654435761 ^ 0x9e3779b9) >>> 0);
+  // 割れ始める点は、石の真ん中からすこしずれた所
+  const hx = (rng()-0.5)*g.radius*0.7, hy = (rng()-0.5)*g.radius*0.7;
+  const cells = voronoiPieces(outline, fractureSeeds(rng, g.radius, hx, hy, 15));
+  if(!cells.length) return;
+
+  // 床：ボードの中で割れたならボードの下辺、外なら画面の下
+  const overBoard = cx >= L.boardX && cx <= L.boardX + L.boardSize;
+  const floor = overBoard ? (L.boardY + L.boardSize) : window.innerHeight;
+
+  let total = 0;
+  const info = cells.map(function(cell){
+    const c = polyCentroid(cell);
+    const a = Math.abs(c[2]);
+    total += a;
+    return {cell:cell, c:c, a:a};
+  });
+  const avg = total/info.length;
+
+  for(const it of info){
+    const c = it.c;
+    const local = it.cell.map(function(q){ return [q[0]-c[0], q[1]-c[1]]; });
+    const mN = Math.max(0.08, it.a/avg);          // 平均をおよそ1とした重さ
+    const m  = mN;
+    const iM = polyInertiaPerMass(it.cell, c);    // I/m
+
+    // 割れ始めた点から外へ。軽いかけらほど速い（割れたときの力は同じだけ配られる）
+    let dx = c[0]-hx, dy = c[1]-hy;
+    const d = Math.hypot(dx,dy) || 1; dx /= d; dy /= d;
+    const sp = Math.min(760, (210 + rng()*170)/Math.sqrt(mN));
+
     particles.push({
-      kind:'shard', poly:poly, x:cx, y:cy,
-      vx: mx/d*sp + (Math.random()-0.5)*1.2,
-      vy: my/d*sp - 1.8 - Math.random()*1.5,
-      gv:0.32, rot:0, spin:(Math.random()-0.5)*0.26,
-      life:0, max:0.95+Math.random()*0.5
+      kind:'shard', poly:local,
+      x: cx + c[0], y: cy + c[1],
+      vx: dx*sp, vy: dy*sp*0.55 - (110 + rng()*170),
+      rot: 0, omega: (rng()-0.5)*7.0/Math.sqrt(mN),
+      m: m, iM: iM, floor: floor,
+      e: 0.16 + rng()*0.20,     // 石なのであまり跳ねない
+      mu: 0.85,                 // 摩擦（石と紙）
+      touched:false, sleep:false, still:0,
+      life:0, max: 2.1 + rng()*0.6
     });
   }
+
   for(let i=0;i<18;i++){
     particles.push({
       kind:'dust',
-      x:cx+(Math.random()-0.5)*g.R, y:cy+(Math.random()-0.5)*g.R,
-      vx:(Math.random()-0.5)*3.6, vy:(Math.random()-0.5)*3.6-0.9,
-      gv:0.10, size:2+Math.random()*4, rot:0, spin:0,
-      life:0, max:0.5+Math.random()*0.45
+      x:cx+(rng()-0.5)*g.R, y:cy+(rng()-0.5)*g.R,
+      vx:(rng()-0.5)*3.6, vy:(rng()-0.5)*3.6-0.9,
+      gv:0.10, size:2+rng()*4, rot:0, spin:0,
+      life:0, max:0.5+rng()*0.45
     });
   }
   trimParticles();
+}
+
+/* 床に当たったときの力積（法線＋摩擦）。回転も一緒に変わる */
+function contactFloor(p, dt){
+  const c = Math.cos(p.rot), s = Math.sin(p.rot);
+  let rx=0, ry=0, deep=0, found=false;
+  for(const q of p.poly){
+    const wx = q[0]*c - q[1]*s, wy = q[0]*s + q[1]*c;
+    const pen = (p.y + wy) - p.floor;
+    if(pen > 0 && (!found || pen > deep)){ deep = pen; rx = wx; ry = wy; found = true; }
+  }
+  if(!found) return;
+  p.touched = true;
+  p.y -= deep;                                   // めり込みを押し戻す
+
+  const I = p.m*p.iM;
+  const vpy = p.vy + p.omega*rx;                 // 接している所の速さ（下向き）
+  let j = 0;
+  if(vpy > 0){                                   // ぶつかった分をはね返す
+    j = (1 + p.e)*vpy / (1/p.m + (rx*rx)/I);
+    p.vy    -= j/p.m;
+    p.omega -= (rx*j)/I;
+  }
+
+  // 乗っているあいだも摩擦ははたらく（着地した石がすべり続けないように）
+  const support = p.m*GRAVITY*dt;
+  const vpx = p.vx - p.omega*ry;                 // 横すべり
+  let jt = -vpx / (1/p.m + (ry*ry)/I);
+  const lim = p.mu*Math.max(j, support);
+  if(jt >  lim) jt =  lim;
+  if(jt < -lim) jt = -lim;
+  p.vx    += jt/p.m;
+  p.omega -= (ry*jt)/I;
+}
+
+function stepShard(p, dt){
+  if(p.sleep) return;
+  p.vy += GRAVITY*dt;
+  const air = 1 - Math.min(0.4, 0.5*dt);
+  p.vx *= air; p.vy *= air;
+  p.omega *= 1 - Math.min(0.4, 2.4*dt);
+  p.x += p.vx*dt; p.y += p.vy*dt;
+  p.rot += p.omega*dt;
+  contactFloor(p, dt);
+  // 落ち着いたら止める（縦は、1コマぶんの重力ぶんだけは常に乗っている）
+  if(p.touched && Math.abs(p.vx) < 10 && Math.abs(p.vy) < GRAVITY*dt*1.8 && Math.abs(p.omega) < 0.45){
+    if(++p.still > 6){ p.sleep = true; p.vx = p.vy = p.omega = 0; }
+  }else{
+    p.still = 0;
+  }
 }
 
 /* ぜんぶ けす：石がぱらぱら こぼれ落ちる */
@@ -1013,6 +1167,102 @@ function spawnFallAll(){
     });
   }
   trimParticles();
+}
+
+/* ===================================================================
+   画面が割れる（道具置き場の石を10回つづけて叩いたとき）
+   =================================================================== */
+let smash = null;
+let tapStreak = 0, lastTapAt = 0, lastTapX = 0, lastTapY = 0;
+const TAP_WINDOW = 1600;   // ms：これ以上あいたら連打は切れる
+const TAP_SMASH  = 10;     // 回
+
+function smashScreen(){
+  if(smash) return;
+  drag = null;
+  toolEl.classList.remove('drop-target');
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const hx = lastTapX || vw/2, hy = lastTapY || vh/2;
+  const rng = mulberry32((Date.now() ^ 0x5bf03635) >>> 0);
+  const R = Math.hypot(vw, vh);
+
+  const seeds = [];
+  for(let i=0;i<34;i++){
+    const a = rng()*Math.PI*2;
+    const rad = R*0.62*Math.pow(rng(), 0.7);
+    seeds.push([hx + Math.cos(a)*rad, hy + Math.sin(a)*rad]);
+  }
+  const cells = voronoiPieces([[0,0],[vw,0],[vw,vh],[0,vh]], seeds);
+
+  const pieces = cells.map(function(cell){
+    const c = polyCentroid(cell);
+    let dx = c[0]-hx, dy = c[1]-hy;
+    const d = Math.hypot(dx,dy) || 1;
+    return {
+      poly: cell.map(function(q){ return [q[0]-c[0], q[1]-c[1]]; }),
+      x:c[0], y:c[1], rot:0,
+      vx: dx/d*(50 + rng()*110),
+      vy: dy/d*40 - (60 + rng()*150),
+      omega: (rng()-0.5)*2.4,
+      delay: 0.26 + (d/R)*0.34 + rng()*0.07    // ひびが走ってから、近い所から落ちる
+    };
+  });
+
+  smash = { t:0, pieces:pieces, reset:false };
+  Audio_.stopBgm();
+  Audio_.seSmash();
+  startLoop();
+}
+
+function stepSmash(dt){
+  smash.t += dt;
+  for(const q of smash.pieces){
+    if(smash.t < q.delay) continue;
+    q.vy += GRAVITY*0.55*dt;
+    q.x += q.vx*dt; q.y += q.vy*dt;
+    q.rot += q.omega*dt;
+  }
+  if(!smash.reset && smash.t > 1.75){
+    smash.reset = true;
+    stones = [];
+    particles.length = 0;
+    drawBoard();
+    started = false;
+    tapStreak = 0;
+    show('title');
+  }
+  if(smash.t > 2.65) smash = null;
+}
+
+function drawSmash(){
+  const s = smash, vw = window.innerWidth, vh = window.innerHeight;
+  if(s.t < 0.10){                       // ぶつかった瞬間の白い光
+    fctx.save();
+    fctx.globalAlpha = (1 - s.t/0.10)*0.55;
+    fctx.fillStyle = '#FFFFFF';
+    fctx.fillRect(0,0,vw,vh);
+    fctx.restore();
+  }
+  const fade = s.t < 1.9 ? 1 : Math.max(0, 1 - (s.t-1.9)/0.7);
+  fctx.save();
+  fctx.globalAlpha = fade;
+  fctx.lineJoin = 'round';
+  for(const q of s.pieces){
+    const moving = s.t >= q.delay;
+    fctx.save();
+    fctx.translate(q.x, q.y); fctx.rotate(q.rot);
+    fctx.beginPath();
+    fctx.moveTo(q.poly[0][0], q.poly[0][1]);
+    for(let i=1;i<q.poly.length;i++) fctx.lineTo(q.poly[i][0], q.poly[i][1]);
+    fctx.closePath();
+    fctx.fillStyle = moving ? 'rgba(255,255,255,.30)' : 'rgba(255,255,255,.06)';
+    fctx.fill();
+    fctx.lineWidth = moving ? 2.4 : 2.0;
+    fctx.strokeStyle = 'rgba(255,255,255,.9)';
+    fctx.stroke();
+    fctx.restore();
+  }
+  fctx.restore();
 }
 
 /* ===================================================================
@@ -1099,7 +1349,8 @@ function startLoop(){
       const p = particles[i];
       p.life += dt;
       if(p.life>=p.max){ particles.splice(i,1); continue; }
-      p.x += p.vx; p.y += p.vy; p.vy += (p.gv||0.035); p.rot += p.spin;
+      if(p.kind === 'shard'){ stepShard(p, dt); }
+      else { p.x += p.vx; p.y += p.vy; p.vy += (p.gv||0.035); p.rot += p.spin; }
     }
 
     // 置いたときのバウンド
@@ -1112,8 +1363,10 @@ function startLoop(){
     }
     if(anyAnim || boardDirty){ boardDirty = false; drawBoard(); }
 
+    if(smash) stepSmash(dt);
+
     drawFx();
-    if(drag || particles.length || anyAnim){ rafId = requestAnimationFrame(tick); }
+    if(drag || particles.length || anyAnim || smash){ rafId = requestAnimationFrame(tick); }
     else { rafId = 0; fctx.clearRect(0,0,window.innerWidth,window.innerHeight); drawBoard(); }
   };
   rafId = requestAnimationFrame(tick);
@@ -1163,15 +1416,18 @@ function drawFx(){
       fctx.restore();
     }else if(p.kind === 'shard'){
       fctx.save();
-      fctx.globalAlpha = Math.min(1, k*2);
+      fctx.globalAlpha = Math.min(1, (p.max - p.life)/0.5);
       fctx.translate(p.x,p.y); fctx.rotate(p.rot);
       fctx.beginPath();
       fctx.moveTo(p.poly[0][0], p.poly[0][1]);
       for(let i=1;i<p.poly.length;i++) fctx.lineTo(p.poly[i][0], p.poly[i][1]);
       fctx.closePath();
-      fctx.fillStyle = '#F7F5EF';
+      // 割れ口は中が見えるので、表面より少しくすませる
+      const gr = fctx.createLinearGradient(0,-10,0,12);
+      gr.addColorStop(0,'#FFFFFF'); gr.addColorStop(1,'#E6E1D6');
+      fctx.fillStyle = gr;
       fctx.fill();
-      fctx.lineWidth = 2; fctx.strokeStyle = '#4A453B';
+      fctx.lineWidth = 1.8; fctx.strokeStyle = '#4A453B';
       fctx.lineJoin = 'round';
       fctx.stroke();
       fctx.restore();
@@ -1193,6 +1449,8 @@ function drawFx(){
     }
   }
 
+  if(smash){ drawSmash(); return; }
+
   if(drag){
     let ox = 0, oy = 0, sc = 1.06, k = 0;
     if(drag.shaking){
@@ -1212,7 +1470,7 @@ function drawFx(){
 }
 
 function onDown(e){
-  if(!started) return;
+  if(!started || smash) return;
   if(document.querySelector('.screen:not([hidden])')) return;
   const px = e.clientX, py = e.clientY;
   const chip = e.target.closest ? e.target.closest('.chip') : null;
@@ -1240,6 +1498,7 @@ function onDown(e){
       // 一番手前へ
       const i = stones.indexOf(st);
       if(i>=0){ stones.splice(i,1); stones.push(st); }
+      tapStreak = 0;
       Audio_.sePick();
       drawBoard();
       e.preventDefault();
@@ -1291,6 +1550,15 @@ function onUp(e){
     Audio_.sePlace();
     spawnStars(L.boardX+d.stone.x*s, L.boardY+d.stone.y*s, S.star?6:0);
     saveStones(); drawBoard(); startLoop();
+
+    // 道具置き場を立て続けに叩いたら、最後に画面ごと割る
+    const now = performance.now();
+    tapStreak = (now - lastTapAt < TAP_WINDOW) ? tapStreak + 1 : 1;
+    lastTapAt = now; lastTapX = px; lastTapY = py;
+    if(S.crack && tapStreak >= TAP_SMASH){
+      tapStreak = 0;
+      setTimeout(smashScreen, 230);
+    }
     return;
   }
 
