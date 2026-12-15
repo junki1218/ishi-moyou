@@ -1,0 +1,1138 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="いしの もよう">
+<meta name="theme-color" content="#E9E1D2">
+<title>いしの もよう</title>
+<meta name="claude:search" content="子ども向けの、白い石をならべて模様をつくる iPad むけのお絵かきアプリです。画面の左にある白い正方形の板（実物の9センチ四方のタイルと同じ比率）に、右の道具置き場から大きい丸・小さい丸・しずくの石を指でドラッグして自由に置き、できた模様を写真として保存したり印刷したりします。石は白一色で、ふちがでこぼこした手作りの石のような見た目です。モザイクタイル、石ならべ、模様づくり、特別支援学校の図工教材としても使えます。">
+<style>
+  :root{
+    --paper:#E9E1D2;
+    --paper-dark:#DCD2BF;
+    --linen:#D8CAB0;
+    --linen-dark:#C4B394;
+    --ink:#4B463C;
+    --ink-soft:#6E6757;
+    --board:#FFFDF8;
+    --accent:#E2884B;
+    --accent-dark:#C86F38;
+    --green:#7FA86B;
+    --green-dark:#658955;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{
+    margin:0;padding:0;width:100%;height:100%;
+    overflow:hidden;position:fixed;
+    background:var(--paper);
+    color:var(--ink);
+    font-family:"Hiragino Maru Gothic ProN","ヒラギノ丸ゴ ProN","UD デジタル 教科書体 NP-B",
+                "Hiragino Sans","Yu Gothic UI","Meiryo",system-ui,sans-serif;
+    -webkit-user-select:none;user-select:none;
+    -webkit-touch-callout:none;
+    overscroll-behavior:none;
+    touch-action:none;
+  }
+  body::before{
+    /* 紙のざらつき */
+    content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
+    background-image:
+      radial-gradient(circle at 20% 30%, rgba(255,255,255,.35) 0 2px, transparent 2px),
+      radial-gradient(circle at 70% 60%, rgba(140,120,90,.08) 0 2px, transparent 2px);
+    background-size:13px 13px, 17px 17px;
+    opacity:.6;
+  }
+
+  #app{position:fixed;inset:0;z-index:1;}
+
+  /* ---- ボード ---- */
+  #board-wrap{
+    position:absolute;
+    border-radius:10px;
+    background:var(--board);
+    box-shadow:0 2px 0 rgba(255,255,255,.7) inset,
+               0 6px 18px rgba(90,75,50,.22),
+               0 0 0 3px #C9BB9D;
+  }
+  #board{position:absolute;inset:0;width:100%;height:100%;border-radius:10px;touch-action:none;}
+
+  /* ---- 道具置き場 ---- */
+  #tool{
+    position:absolute;
+    border-radius:14px;
+    background:
+      repeating-linear-gradient(90deg, rgba(255,255,255,.14) 0 2px, transparent 2px 5px),
+      repeating-linear-gradient(0deg, rgba(120,98,66,.10) 0 2px, transparent 2px 5px),
+      var(--linen);
+    box-shadow:0 6px 16px rgba(90,75,50,.18), 0 0 0 3px var(--linen-dark);
+    display:flex;flex-direction:column;align-items:center;
+    transition:background-color .12s ease, box-shadow .12s ease;
+    position:relative;
+  }
+  /* おとなが使う小さな設定ボタン（子どもの操作のじゃまにならない大きさ） */
+  #btn-gear{
+    position:absolute;top:7px;right:9px;
+    width:46px;height:46px;padding:0;border-radius:50%;
+    background:rgba(255,255,255,.42);
+    border:2px solid rgba(120,100,70,.32);
+    box-shadow:none;
+    display:flex;align-items:center;justify-content:center;
+    color:var(--ink-soft);
+    z-index:2;
+  }
+  #btn-gear:active{transform:scale(.9);box-shadow:none;background:rgba(255,255,255,.7);}
+  #btn-gear svg{width:25px;height:25px;display:block;}
+  #tool.drop-target{
+    box-shadow:0 6px 16px rgba(90,75,50,.18), 0 0 0 5px var(--accent);
+    background-color:#E4D8C1;
+  }
+  #tool-label{
+    font-size:14px;letter-spacing:.14em;color:var(--ink-soft);
+    margin:8px 0 2px;font-weight:700;
+  }
+  #pal-circles{display:flex;justify-content:center;align-items:center;}
+  #pal-drops{
+    display:grid;grid-template-columns:repeat(3,1fr);
+    justify-items:center;align-items:center;
+  }
+  .chip{
+    display:flex;align-items:center;justify-content:center;
+    border-radius:14px;transition:transform .08s ease, background-color .12s ease;
+  }
+  .chip:active{transform:scale(.9);background:rgba(255,255,255,.4);}
+  .chip canvas{display:block;pointer-events:none;}
+  .chip.blank{pointer-events:none;}
+  #pal-sep{
+    width:62%;height:2px;border-radius:2px;
+    background:rgba(120,100,70,.22);margin:4px 0 2px;
+  }
+
+  #buttons{
+    margin-top:auto;width:100%;display:flex;flex-direction:column;
+    gap:12px;padding:0 14px 16px;
+  }
+  #buttons button{
+    font-size:clamp(20px,3.0vh,30px);
+    padding:20px 8px;border-radius:18px;
+  }
+  button{
+    font-family:inherit;font-weight:700;color:#fff;
+    border:none;border-radius:16px;
+    letter-spacing:.08em;
+    cursor:pointer;
+    box-shadow:0 4px 0 rgba(0,0,0,.18);
+    transition:transform .07s ease, box-shadow .07s ease;
+    touch-action:manipulation;
+  }
+  button:active{transform:translateY(3px);box-shadow:0 1px 0 rgba(0,0,0,.18);}
+  .btn-save{background:linear-gradient(#8FB87A,var(--green));}
+  .btn-clear{background:linear-gradient(#E9A169,var(--accent));}
+  .btn-plain{background:linear-gradient(#9A9281,#7B7464);}
+
+  /* ---- 画面全体の演出レイヤー ---- */
+  #fx{position:fixed;inset:0;z-index:40;pointer-events:none;}
+
+  /* ---- おおいかぶさる画面 ---- */
+  .screen{
+    position:fixed;inset:0;z-index:60;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:28px;
+    background:rgba(60,52,38,.55);
+    backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
+  }
+  .screen[hidden]{display:none;}
+  .panel{
+    background:var(--paper);
+    border-radius:28px;
+    box-shadow:0 14px 40px rgba(50,40,25,.4), 0 0 0 4px #CDBFA1;
+    padding:34px 44px;
+    display:flex;flex-direction:column;align-items:center;gap:22px;
+    max-width:86vw;
+  }
+  .panel h1{
+    margin:0;font-size:clamp(34px,6.4vh,62px);letter-spacing:.16em;
+    color:var(--ink);text-shadow:0 2px 0 rgba(255,255,255,.7);
+  }
+  .panel h2{
+    margin:0;font-size:clamp(24px,4.4vh,40px);letter-spacing:.12em;color:var(--ink);
+  }
+  .panel p{margin:0;font-size:clamp(15px,2.2vh,20px);color:var(--ink-soft);letter-spacing:.06em;}
+  .row{display:flex;gap:20px;flex-wrap:wrap;justify-content:center;}
+  .big-btn{
+    font-size:clamp(22px,3.6vh,34px);
+    padding:18px 46px;border-radius:22px;letter-spacing:.14em;
+  }
+
+  /* 設定 */
+  .setting{
+    display:flex;align-items:center;justify-content:space-between;
+    gap:26px;width:min(74vw,520px);
+    padding:12px 18px;border-radius:18px;background:rgba(255,255,255,.45);
+  }
+  .setting .name{font-size:clamp(19px,2.8vh,26px);letter-spacing:.1em;font-weight:700;}
+  .seg{display:flex;gap:6px;background:rgba(120,105,80,.18);padding:5px;border-radius:14px;}
+  .seg button{
+    background:transparent;color:var(--ink-soft);box-shadow:none;
+    font-size:clamp(16px,2.3vh,21px);padding:9px 18px;border-radius:10px;letter-spacing:.08em;
+  }
+  .seg button:active{transform:none;}
+  .seg button.on{background:#fff;color:var(--ink);box-shadow:0 2px 6px rgba(80,65,45,.22);}
+
+  /* 保存プレビュー */
+  #savebox img{
+    width:min(56vh,56vw);height:auto;border-radius:10px;
+    box-shadow:0 6px 18px rgba(50,40,25,.3), 0 0 0 3px #C9BB9D;
+    -webkit-touch-callout:default;-webkit-user-select:auto;user-select:auto;
+  }
+
+  /* 縦向き注意 */
+  #rotate{z-index:90;background:var(--paper);}
+  #rotate .mark{animation:tilt 1.8s ease-in-out infinite;}
+  #rotate .tablet{
+    display:block;width:78px;height:106px;background:#fff;
+    border:7px solid var(--ink);border-radius:13px;
+    box-shadow:0 4px 10px rgba(80,65,45,.25);
+  }
+  @keyframes tilt{0%,100%{transform:rotate(0)}50%{transform:rotate(-90deg)}}
+</style>
+</head>
+<body>
+
+<div id="app">
+  <div id="board-wrap"><canvas id="board"></canvas></div>
+  <div id="tool">
+    <button id="btn-gear" aria-label="せってい" title="せってい">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="3.2"></circle>
+        <path d="M19.2 14.4a1.5 1.5 0 0 0 .3 1.65l.06.06a1.8 1.8 0 1 1-2.55 2.55l-.06-.06a1.5 1.5 0 0 0-1.65-.3 1.5 1.5 0 0 0-.9 1.37v.17a1.8 1.8 0 0 1-3.6 0v-.09a1.5 1.5 0 0 0-.98-1.37 1.5 1.5 0 0 0-1.65.3l-.06.06A1.8 1.8 0 1 1 5.1 16.3l.06-.06a1.5 1.5 0 0 0 .3-1.65 1.5 1.5 0 0 0-1.37-.9H3.9a1.8 1.8 0 0 1 0-3.6h.09a1.5 1.5 0 0 0 1.37-.98 1.5 1.5 0 0 0-.3-1.65L5 7.4A1.8 1.8 0 1 1 7.55 4.85l.06.06a1.5 1.5 0 0 0 1.65.3h.07a1.5 1.5 0 0 0 .9-1.37V3.6a1.8 1.8 0 0 1 3.6 0v.09a1.5 1.5 0 0 0 .9 1.37 1.5 1.5 0 0 0 1.65-.3l.06-.06A1.8 1.8 0 1 1 18.99 7.3l-.06.06a1.5 1.5 0 0 0-.3 1.65v.07a1.5 1.5 0 0 0 1.37.9h.17a1.8 1.8 0 0 1 0 3.6h-.09a1.5 1.5 0 0 0-1.37.9z"></path>
+      </svg>
+    </button>
+    <div id="tool-label">いし</div>
+    <div id="pal-circles"></div>
+    <div id="pal-sep"></div>
+    <div id="pal-drops"></div>
+    <div id="buttons">
+      <button id="btn-save"  class="btn-save">ほぞん</button>
+      <button id="btn-clear" class="btn-clear">ぜんぶ けす</button>
+    </div>
+  </div>
+</div>
+
+<canvas id="fx"></canvas>
+
+<!-- タイトル -->
+<div class="screen" id="title">
+  <div class="panel">
+    <h1>いしの もよう</h1>
+    <p>しろい いたに いしを ならべよう</p>
+    <div class="row">
+      <button class="big-btn btn-save"  id="btn-start">はじめる</button>
+      <button class="big-btn btn-plain" id="btn-settings">せってい</button>
+    </div>
+  </div>
+</div>
+
+<!-- 設定 -->
+<div class="screen" id="settings" hidden>
+  <div class="panel">
+    <h2>せってい</h2>
+    <div class="setting">
+      <span class="name">おんがく</span>
+      <div class="seg" data-key="bgm">
+        <button data-v="1">あり</button><button data-v="0">なし</button>
+      </div>
+    </div>
+    <div class="setting">
+      <span class="name">おと</span>
+      <div class="seg" data-key="se">
+        <button data-v="1">あり</button><button data-v="0">なし</button>
+      </div>
+    </div>
+    <div class="setting">
+      <span class="name">きらきら</span>
+      <div class="seg" data-key="star">
+        <button data-v="0">なし</button><button data-v="1">すこし</button><button data-v="2">たくさん</button>
+      </div>
+    </div>
+    <button class="big-btn btn-save" id="btn-settings-close">とじる</button>
+  </div>
+</div>
+
+<!-- 全部消す確認 -->
+<div class="screen" id="confirm" hidden>
+  <div class="panel">
+    <h2>ぜんぶ けす？</h2>
+    <p>いしが ぜんぶ なくなります</p>
+    <div class="row">
+      <button class="big-btn btn-plain" id="btn-cancel">やめる</button>
+      <button class="big-btn btn-clear" id="btn-do-clear">けす</button>
+    </div>
+  </div>
+</div>
+
+<!-- 保存プレビュー（共有が使えないとき） -->
+<div class="screen" id="savebox" hidden>
+  <div class="panel">
+    <h2>ほぞん</h2>
+    <p>えを ながおし して「しゃしんに ついか」</p>
+    <img id="save-img" alt="つくった もよう">
+    <button class="big-btn btn-save" id="btn-savebox-close">とじる</button>
+  </div>
+</div>
+
+<!-- 縦向き -->
+<div class="screen" id="rotate" hidden>
+  <div class="panel">
+    <div class="mark"><span class="tablet"></span></div>
+    <h2>よこに してね</h2>
+  </div>
+</div>
+
+<script>
+"use strict";
+(function(){
+
+/* ===================================================================
+   寸法（実物 cm）
+   =================================================================== */
+const CM_BOARD = 9.0;
+const CM = {
+  big:   { kind:'circle', d:1.3 },
+  small: { kind:'circle', d:1.0 },
+  drop:  { kind:'drop',   w:0.7, h:1.3 }
+};
+
+/* ===================================================================
+   小道具
+   =================================================================== */
+function mulberry32(a){
+  return function(){
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+const clamp = (v,a,b)=> v<a?a:(v>b?b:v);
+
+/* ===================================================================
+   石のかたち（でこぼこ）
+   =================================================================== */
+function wobble(seed, amp){
+  const rng = mulberry32(seed);
+  const terms = [];
+  const ks = [5,8,12], ws = [1, 0.62, 0.38];
+  for(let i=0;i<3;i++) terms.push({k:ks[i], a:amp*ws[i], p:rng()*Math.PI*2});
+  return function(u){
+    let s=0;
+    for(const t of terms) s += t.a*Math.sin(u*Math.PI*2*t.k + t.p);
+    return 1+s;
+  };
+}
+
+function circlePoints(R, seed){
+  const n = 72, f = wobble(seed, 0.030), pts = [];
+  for(let i=0;i<n;i++){
+    const u = i/n, a = u*Math.PI*2, r = R*f(u);
+    pts.push([Math.cos(a)*r, Math.sin(a)*r]);
+  }
+  return pts;
+}
+
+/* しずく：先が上、ふくらみは下寄り */
+const DROP_M = 2.6;
+let DROP_MAXV = 0;
+(function(){
+  for(let i=0;i<4000;i++){
+    const t = i/4000*Math.PI*2;
+    const v = Math.abs(Math.sin(t)*Math.pow(Math.sin(t/2),DROP_M));
+    if(v>DROP_MAXV) DROP_MAXV = v;
+  }
+})();
+
+function dropPoints(W, H, seed){
+  const n = 140, f = wobble(seed, 0.026), pts = [];
+  for(let i=0;i<n;i++){
+    const u = i/n, t = u*Math.PI*2;
+    const cu = Math.cos(t);
+    const cv = Math.sin(t)*Math.pow(Math.sin(t/2),DROP_M);
+    let x = (cv/DROP_MAXV)*(W/2);
+    let y = -cu*(H/2);
+    const nearTip = (1-Math.cos(t))/2;          // 0=先端 1=おしり
+    const k = 1 + (f(u)-1)*(0.2+0.8*nearTip);   // 先端はあまり崩さない
+    pts.push([x*k, y*k]);
+  }
+  return pts;
+}
+
+function pathFrom(pts){
+  const p = new Path2D(), n = pts.length;
+  const mid = (a,b)=>[(a[0]+b[0])/2,(a[1]+b[1])/2];
+  const m0 = mid(pts[n-1],pts[0]);
+  p.moveTo(m0[0],m0[1]);
+  for(let i=0;i<n;i++){
+    const c = pts[i], nx = pts[(i+1)%n], m = mid(c,nx);
+    p.quadraticCurveTo(c[0],c[1],m[0],m[1]);
+  }
+  p.closePath();
+  return p;
+}
+
+const geomCache = new Map();
+function geom(type, seed, pxPerCm){
+  const key = type+'|'+seed+'|'+Math.round(pxPerCm*100);
+  let g = geomCache.get(key);
+  if(g) return g;
+  const d = CM[type];
+  let pts, R;
+  if(d.kind === 'circle'){
+    R = d.d/2*pxPerCm;
+    pts = circlePoints(R, seed);
+  }else{
+    const W = d.w*pxPerCm, H = d.h*pxPerCm;
+    R = H/2;
+    pts = dropPoints(W, H, seed);
+  }
+  let rad = 0;
+  for(const p of pts) rad = Math.max(rad, Math.hypot(p[0],p[1]));
+  g = { path: pathFrom(pts), R, radius: rad };
+  if(geomCache.size > 400) geomCache.clear();
+  geomCache.set(key, g);
+  return g;
+}
+
+/* ===================================================================
+   石を描く
+   =================================================================== */
+function drawStone(ctx, type, seed, rot, cx, cy, pxPerCm, lift){
+  const g = geom(type, seed, pxPerCm);
+  const R = g.R;
+  ctx.save();
+  ctx.translate(cx, cy);
+
+  // やわらかい影（ぼかしに頼らず重ね塗り）
+  ctx.save();
+  ctx.rotate(rot);
+  const layers = 5;
+  for(let i=layers;i>=1;i--){
+    const sc = 1 + 0.006*i*(lift?1.8:1);
+    ctx.save();
+    ctx.translate(0, R*0.045*i*(lift?2.4:1));
+    ctx.scale(sc,sc);
+    ctx.fillStyle = 'rgba(78,64,44,'+(lift?0.045:0.034)+')';
+    ctx.fill(g.path);
+    ctx.restore();
+  }
+  ctx.restore();
+
+  ctx.rotate(rot);
+
+  // 本体（白・つるつる）
+  const grad = ctx.createLinearGradient(-R*0.55,-R*0.8, R*0.6, R*0.85);
+  grad.addColorStop(0,   '#FFFFFF');
+  grad.addColorStop(0.45,'#F8F6F0');
+  grad.addColorStop(0.78,'#EDEAE1');
+  grad.addColorStop(1,   '#DCD8CC');
+  ctx.fillStyle = grad;
+  ctx.fill(g.path);
+
+  // 光のたまり
+  ctx.save();
+  ctx.clip(g.path);
+  const sp = ctx.createRadialGradient(-R*0.30,-R*0.40,0, -R*0.30,-R*0.40, R*0.95);
+  sp.addColorStop(0,  'rgba(255,255,255,0.95)');
+  sp.addColorStop(0.45,'rgba(255,255,255,0.30)');
+  sp.addColorStop(1,  'rgba(255,255,255,0)');
+  ctx.fillStyle = sp;
+  ctx.fillRect(-R*2.2,-R*2.2,R*4.4,R*4.4);
+  // 下の反射
+  const rf = ctx.createRadialGradient(R*0.25,R*0.55,0, R*0.25,R*0.55, R*0.7);
+  rf.addColorStop(0,'rgba(255,255,255,0.45)');
+  rf.addColorStop(1,'rgba(255,255,255,0)');
+  ctx.fillStyle = rf;
+  ctx.fillRect(-R*2.2,-R*2.2,R*4.4,R*4.4);
+  ctx.restore();
+
+  // はっきりした ふち
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = Math.max(1.3, R*0.056);
+  ctx.strokeStyle = '#4A453B';
+  ctx.stroke(g.path);
+
+  ctx.restore();
+}
+
+/* ===================================================================
+   音（すべて合成）
+   =================================================================== */
+const Audio_ = {
+  ctx:null, master:null, bgmGain:null, seGain:null,
+  timer:null, step:0, nextTime:0, playing:false,
+
+  init(){
+    if(this.ctx) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if(!AC) return;
+    this.ctx = new AC();
+    this.master = this.ctx.createGain();
+    this.master.gain.value = 1;
+    this.master.connect(this.ctx.destination);
+    this.bgmGain = this.ctx.createGain(); this.bgmGain.gain.value = 0;
+    this.bgmGain.connect(this.master);
+    this.seGain = this.ctx.createGain();  this.seGain.gain.value = 0.9;
+    this.seGain.connect(this.master);
+  },
+  resume(){ if(this.ctx && this.ctx.state === 'suspended') this.ctx.resume(); },
+
+  /* --- 効果音 --- */
+  tone(freq, dur, type, gain, slideTo){
+    if(!this.ctx || !S.se) return;
+    const t = this.ctx.currentTime;
+    const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+    o.type = type || 'sine';
+    o.frequency.setValueAtTime(freq, t);
+    if(slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t+dur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(gain, t+0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, t+dur);
+    o.connect(g); g.connect(this.seGain);
+    o.start(t); o.stop(t+dur+0.02);
+  },
+  noise(dur, freq, q, gain){
+    if(!this.ctx || !S.se) return;
+    const t = this.ctx.currentTime;
+    const n = Math.floor(this.ctx.sampleRate*dur);
+    const buf = this.ctx.createBuffer(1, n, this.ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for(let i=0;i<n;i++) d[i] = (Math.random()*2-1)*(1-i/n);
+    const src = this.ctx.createBufferSource(); src.buffer = buf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type='bandpass'; bp.frequency.value=freq; bp.Q.value=q;
+    const g = this.ctx.createGain(); g.gain.value = gain;
+    src.connect(bp); bp.connect(g); g.connect(this.seGain);
+    src.start(t);
+  },
+  sePick(){  this.tone(620, 0.09, 'sine', 0.16, 1020); },
+  sePlace(){ this.noise(0.05, 1500, 1.2, 0.18); this.tone(170, 0.13, 'sine', 0.26, 110); },
+  seDrop(){  this.tone(620, 0.18, 'triangle', 0.16, 240); },
+  seClear(){ this.tone(900, 0.35, 'triangle', 0.14, 180); this.noise(0.25, 700, 0.7, 0.10); },
+  seSave(){  this.tone(784,0.18,'triangle',0.17);
+             const self=this; setTimeout(function(){ self.tone(1175,0.30,'triangle',0.17); },150); },
+
+  /* --- BGM：8小節ループ（Cメジャーペンタ・マリンバ風） --- */
+  MEL:[
+    67,0,69,0,72,0,69,0,   67,0,64,0,67,0, 0,0,
+    69,0,72,0,74,0,72,0,   69,0,67,0, 0,0, 0,0,
+    72,0,74,0,76,0,74,0,   72,0,69,0,72,0, 0,0,
+    67,0,69,0,72,0,69,0,   67,0, 0,0, 0,0, 0,0
+  ],
+  BASS:[
+    48,0,0,0,55,0,0,0,  48,0,0,0,55,0,0,0,
+    45,0,0,0,52,0,0,0,  45,0,0,0,52,0,0,0,
+    41,0,0,0,48,0,0,0,  41,0,0,0,48,0,0,0,
+    43,0,0,0,50,0,0,0,  48,0,0,0,55,0,0,0
+  ],
+  mtof(m){ return 440*Math.pow(2,(m-69)/12); },
+
+  marimba(freq, time, vel){
+    const c=this.ctx;
+    const o=c.createOscillator(), o2=c.createOscillator(), g=c.createGain();
+    o.type='triangle'; o.frequency.value=freq;
+    o2.type='sine';    o2.frequency.value=freq*2;
+    const g2=c.createGain(); g2.gain.value=0.25;
+    g.gain.setValueAtTime(0.0001,time);
+    g.gain.exponentialRampToValueAtTime(vel,time+0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001,time+0.42);
+    o.connect(g); o2.connect(g2); g2.connect(g); g.connect(this.bgmGain);
+    o.start(time); o.stop(time+0.46);
+    o2.start(time); o2.stop(time+0.46);
+  },
+  bassNote(freq, time){
+    const c=this.ctx;
+    const o=c.createOscillator(), g=c.createGain();
+    o.type='sine'; o.frequency.value=freq;
+    g.gain.setValueAtTime(0.0001,time);
+    g.gain.exponentialRampToValueAtTime(0.30,time+0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001,time+0.55);
+    o.connect(g); g.connect(this.bgmGain);
+    o.start(time); o.stop(time+0.6);
+  },
+  startBgm(){
+    this.init(); if(!this.ctx) return;
+    this.resume();
+    if(this.playing) return;
+    this.playing = true;
+    this.step = 0;
+    this.nextTime = this.ctx.currentTime + 0.1;
+    const self = this;
+    this.bgmGain.gain.cancelScheduledValues(this.ctx.currentTime);
+    this.bgmGain.gain.setValueAtTime(0.0001, this.ctx.currentTime);
+    this.bgmGain.gain.exponentialRampToValueAtTime(0.13, this.ctx.currentTime+2.0);
+    this.timer = setInterval(function(){ self.schedule(); }, 30);
+  },
+  stopBgm(){
+    if(!this.playing) return;
+    this.playing = false;
+    clearInterval(this.timer); this.timer = null;
+    if(this.ctx){
+      const t = this.ctx.currentTime;
+      this.bgmGain.gain.cancelScheduledValues(t);
+      this.bgmGain.gain.setValueAtTime(this.bgmGain.gain.value||0.0001, t);
+      this.bgmGain.gain.exponentialRampToValueAtTime(0.0001, t+0.6);
+    }
+  },
+  schedule(){
+    if(!this.playing) return;
+    const spb = 60/108/2;                    // 8分音符
+    while(this.nextTime < this.ctx.currentTime + 0.25){
+      const i = this.step % 64;
+      const m = this.MEL[i], b = this.BASS[i];
+      if(m) this.marimba(this.mtof(m), this.nextTime, 0.17);
+      if(b) this.bassNote(this.mtof(b), this.nextTime);
+      this.nextTime += spb;
+      this.step++;
+    }
+  }
+};
+
+/* ===================================================================
+   設定・保存データ
+   =================================================================== */
+const S = { bgm:true, se:true, star:1 };
+let stones = [];
+let nextSeed = 1;
+
+function loadAll(){
+  try{
+    const s = JSON.parse(localStorage.getItem('ishi.settings')||'null');
+    if(s){ S.bgm=!!s.bgm; S.se=!!s.se; S.star=(s.star|0); }
+  }catch(e){}
+  try{
+    const d = JSON.parse(localStorage.getItem('ishi.stones')||'null');
+    if(Array.isArray(d)){
+      stones = d.filter(function(o){ return o && CM[o.t]; })
+                .map(function(o){ return {t:o.t, r:+o.r||0, x:+o.x, y:+o.y, s:o.s|0}; });
+      for(const st of stones) nextSeed = Math.max(nextSeed, st.s+1);
+    }
+  }catch(e){}
+}
+let saveTimer = null;
+function saveStones(){
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(function(){
+    try{ localStorage.setItem('ishi.stones', JSON.stringify(stones)); }catch(e){}
+  }, 250);
+}
+function saveSettings(){
+  try{ localStorage.setItem('ishi.settings', JSON.stringify(S)); }catch(e){}
+}
+
+/* ===================================================================
+   レイアウト
+   =================================================================== */
+const boardWrap = document.getElementById('board-wrap');
+const boardCv   = document.getElementById('board');
+const bctx      = boardCv.getContext('2d');
+const fxCv      = document.getElementById('fx');
+const fctx      = fxCv.getContext('2d');
+const toolEl    = document.getElementById('tool');
+const circlesEl = document.getElementById('pal-circles');
+const dropsEl   = document.getElementById('pal-drops');
+const HIT_O     = 240;   // 当たり判定キャンバスの中心までの寄せ幅
+const hitCtx    = (function(){
+  const c = document.createElement('canvas');
+  c.width = HIT_O*2; c.height = HIT_O*2;
+  return c.getContext('2d');
+})();
+
+const L = { boardX:0, boardY:0, boardSize:600, pxPerCm:60, chipScale:1,
+            toolX:0, toolW:300, toolTop:0, toolH:600 };
+
+/* iPad のまるい角・ホームバーを避けるための余白を測る */
+const safeProbe = document.createElement('div');
+safeProbe.style.cssText =
+  'position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;'+
+  'padding-top:env(safe-area-inset-top);padding-right:env(safe-area-inset-right);'+
+  'padding-bottom:env(safe-area-inset-bottom);padding-left:env(safe-area-inset-left);';
+document.body.appendChild(safeProbe);
+function safeArea(){
+  const cs = getComputedStyle(safeProbe);
+  return { t:parseFloat(cs.paddingTop)||0,  r:parseFloat(cs.paddingRight)||0,
+           b:parseFloat(cs.paddingBottom)||0, l:parseFloat(cs.paddingLeft)||0 };
+}
+
+/* しずくは「置いた場所＝先の向き」になる方位盤に並べる（まん中は空き） */
+const COMPASS_DEG = [315, 0, 45, 270, null, 90, 225, 180, 135];
+const PALETTE = [];   // buildPalette が組み立てる
+
+function layout(){
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const portrait = vh > vw;
+  document.getElementById('rotate').hidden = !portrait;
+  if(portrait) return;
+
+  const sa = safeArea();
+  const availW = vw - sa.l - sa.r;
+  const availH = vh - sa.t - sa.b;
+  const pad = Math.round(Math.min(availW, availH)*0.016);
+  const gap = pad;
+
+  // 道具置き場に必要な幅を先に取り、残りを正方形ボードに
+  let toolW = Math.max(300, Math.round(availW*0.33));
+  let size  = Math.min(availH - pad*2, availW - toolW - gap - pad*2);
+  size = Math.max(240, size);
+  toolW = availW - size - gap - pad*2;
+
+  L.boardSize = size;
+  L.boardX = sa.l + pad;
+  L.boardY = sa.t + Math.round((availH - size)/2);
+  L.pxPerCm = size / CM_BOARD;
+  L.toolX = sa.l + pad + size + gap;
+  L.toolW = toolW;
+  L.toolTop = sa.t + pad;
+  L.toolH = availH - pad*2;
+
+  boardWrap.style.left   = L.boardX+'px';
+  boardWrap.style.top    = L.boardY+'px';
+  boardWrap.style.width  = size+'px';
+  boardWrap.style.height = size+'px';
+
+  toolEl.style.left   = L.toolX+'px';
+  toolEl.style.top    = L.toolTop+'px';
+  toolEl.style.width  = toolW+'px';
+  toolEl.style.height = L.toolH+'px';
+
+  const dpr = Math.min(window.devicePixelRatio||1, 3);
+  boardCv.width  = Math.round(size*dpr);
+  boardCv.height = Math.round(size*dpr);
+  bctx.setTransform(dpr,0,0,dpr,0,0);
+
+  fxCv.width  = Math.round(vw*dpr);
+  fxCv.height = Math.round(vh*dpr);
+  fxCv.style.width = vw+'px'; fxCv.style.height = vh+'px';
+  fctx.setTransform(dpr,0,0,dpr,0,0);
+
+  buildPalette();
+  drawBoard();
+}
+
+function buildPalette(){
+  const inner = L.toolW - 20;
+  const availH = L.toolH - 34 /*みだし*/ - 206 /*ボタン*/ - 20;
+
+  const maxDim = CM.drop.h * L.pxPerCm;          // 一番大きい差し渡し
+  const cellW = Math.floor(inner/3);
+  const cellH = Math.floor(availH/4);            // 丸の段＋方位盤3段
+  L.chipScale = Math.max(0.4, Math.min(1, (cellW-10)/maxDim, (cellH-10)/maxDim));
+
+  const chipPx = Math.ceil(maxDim * L.chipScale) + 10;
+  const dpr = Math.min(window.devicePixelRatio||1, 3);
+
+  PALETTE.length = 0;
+  circlesEl.innerHTML = '';
+  dropsEl.innerHTML = '';
+  circlesEl.style.gap = '10px';
+  dropsEl.style.width = inner+'px';
+  dropsEl.style.gap = '4px';
+
+  function makeChip(type, rot, parent){
+    const idx = PALETTE.length;
+    PALETTE.push({type:type, rot:rot});
+    const chip = document.createElement('div');
+    chip.className = 'chip';
+    chip.dataset.idx = idx;
+    chip.style.width = chipPx+'px';
+    chip.style.height = chipPx+'px';
+    const c = document.createElement('canvas');
+    c.width = Math.round(chipPx*dpr); c.height = Math.round(chipPx*dpr);
+    c.style.width = chipPx+'px'; c.style.height = chipPx+'px';
+    const cx = c.getContext('2d');
+    cx.setTransform(dpr,0,0,dpr,0,0);
+    drawStone(cx, type, 7000+idx, rot, chipPx/2, chipPx/2,
+              L.pxPerCm*L.chipScale, false);
+    chip.appendChild(c);
+    parent.appendChild(chip);
+  }
+
+  makeChip('big',   0, circlesEl);
+  makeChip('small', 0, circlesEl);
+
+  COMPASS_DEG.forEach(function(deg){
+    if(deg === null){
+      const blank = document.createElement('div');
+      blank.className = 'chip blank';
+      blank.style.width = chipPx+'px'; blank.style.height = chipPx+'px';
+      dropsEl.appendChild(blank);
+      return;
+    }
+    makeChip('drop', deg*Math.PI/180, dropsEl);
+  });
+}
+
+/* ===================================================================
+   ボードを描く
+   =================================================================== */
+function drawBoard(){
+  const s = L.boardSize;
+  bctx.clearRect(0,0,s,s);
+  for(const st of stones){
+    if(drag && drag.stone === st) continue;
+    drawStone(bctx, st.t, st.s, st.r, st.x*s, st.y*s, L.pxPerCm, false);
+  }
+}
+
+/* ===================================================================
+   ★ ときらきら
+   =================================================================== */
+let particles = [];
+function starPath(ctx, r){
+  ctx.beginPath();
+  for(let i=0;i<10;i++){
+    const rr = (i%2===0) ? r : r*0.44;
+    const a = -Math.PI/2 + i*Math.PI/5;
+    const x = Math.cos(a)*rr, y = Math.sin(a)*rr;
+    if(i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+  }
+  ctx.closePath();
+}
+function spawnStars(x,y,n){
+  if(!S.star) return;
+  for(let i=0;i<n;i++){
+    particles.push({
+      x: x+(Math.random()-0.5)*26,
+      y: y+(Math.random()-0.5)*26,
+      vx:(Math.random()-0.5)*1.4,
+      vy:(Math.random()-0.5)*1.4 - 0.5,
+      life:0, max:0.42+Math.random()*0.22,
+      size:5+Math.random()*7,
+      rot:Math.random()*Math.PI*2,
+      spin:(Math.random()-0.5)*0.22
+    });
+  }
+  if(particles.length>260) particles.splice(0, particles.length-260);
+}
+
+/* ===================================================================
+   ドラッグ
+   =================================================================== */
+let drag = null;   // {stone, fromBoard, px, py, grabX, grabY}
+let rafId = 0, lastT = 0;
+
+function boardRect(){
+  return { x:L.boardX, y:L.boardY, w:L.boardSize, h:L.boardSize };
+}
+function inBoard(px,py){
+  const r = boardRect();
+  return px>=r.x && px<=r.x+r.w && py>=r.y && py<=r.y+r.h;
+}
+
+function hitStone(px,py){
+  const s = L.boardSize;
+  const lx = px - L.boardX, ly = py - L.boardY;
+  for(let i=stones.length-1;i>=0;i--){
+    const st = stones[i];
+    const g = geom(st.t, st.s, L.pxPerCm);
+    const dx = lx - st.x*s, dy = ly - st.y*s;
+    if(Math.hypot(dx,dy) > g.radius*1.1) continue;
+    const c = Math.cos(-st.r), sn = Math.sin(-st.r);
+    const ux = dx*c - dy*sn, uy = dx*sn + dy*c;
+    // isPointInPath は「点」を変換しない。パスだけがずれるので、点も同じだけずらす
+    hitCtx.setTransform(1,0,0,1,HIT_O,HIT_O);
+    if(hitCtx.isPointInPath(g.path, ux+HIT_O, uy+HIT_O)) return st;
+  }
+  return null;
+}
+
+function startLoop(){
+  if(rafId) return;
+  lastT = performance.now();
+  const tick = function(now){
+    const dt = Math.min(0.05,(now-lastT)/1000); lastT = now;
+    // 粒子
+    for(let i=particles.length-1;i>=0;i--){
+      const p = particles[i];
+      p.life += dt;
+      if(p.life>=p.max){ particles.splice(i,1); continue; }
+      p.x += p.vx; p.y += p.vy; p.vy += 0.035; p.rot += p.spin;
+    }
+    drawFx();
+    if(drag || particles.length){ rafId = requestAnimationFrame(tick); }
+    else { rafId = 0; fctx.clearRect(0,0,window.innerWidth,window.innerHeight); }
+  };
+  rafId = requestAnimationFrame(tick);
+}
+
+function drawFx(){
+  const vw = window.innerWidth, vh = window.innerHeight;
+  fctx.clearRect(0,0,vw,vh);
+  for(const p of particles){
+    const k = 1 - p.life/p.max;
+    fctx.save();
+    fctx.globalAlpha = Math.min(1, k*1.5);
+    fctx.translate(p.x,p.y); fctx.rotate(p.rot);
+    starPath(fctx, p.size*(0.6+0.4*k));
+    fctx.fillStyle = '#FFF3C4';
+    fctx.fill();
+    fctx.lineWidth = 1; fctx.strokeStyle = 'rgba(255,255,255,.9)';
+    fctx.stroke();
+    fctx.restore();
+  }
+  if(drag){
+    drawStone(fctx, drag.stone.t, drag.stone.s, drag.stone.r,
+              drag.px, drag.py, L.pxPerCm, true);
+  }
+}
+
+function onDown(e){
+  if(!started) return;
+  if(document.querySelector('.screen:not([hidden])')) return;
+  const px = e.clientX, py = e.clientY;
+  const chip = e.target.closest ? e.target.closest('.chip') : null;
+
+  if(chip){
+    const p = PALETTE[chip.dataset.idx|0];
+    const st = { t:p.type, r:p.rot, x:0, y:0, s:nextSeed++ };
+    drag = { stone:st, fromBoard:false, px:px, py:py, grabX:0, grabY:0,
+             startX:px, startY:py, moved:false, chip:chip };
+    Audio_.sePick();
+    e.preventDefault();
+    startLoop();
+    return;
+  }
+
+  if(inBoard(px,py)){
+    const st = hitStone(px,py);
+    if(st){
+      const s = L.boardSize;
+      drag = { stone:st, fromBoard:true, px:px, py:py,
+               grabX:(px - L.boardX) - st.x*s,
+               grabY:(py - L.boardY) - st.y*s,
+               startX:px, startY:py, moved:false };
+      // 一番手前へ
+      const i = stones.indexOf(st);
+      if(i>=0){ stones.splice(i,1); stones.push(st); }
+      Audio_.sePick();
+      drawBoard();
+      e.preventDefault();
+      startLoop();
+    }
+  }
+}
+
+function onMove(e){
+  if(!drag) return;
+  e.preventDefault();
+  drag.px = e.clientX; drag.py = e.clientY;
+  if(Math.hypot(drag.px-drag.startX, drag.py-drag.startY) > 6) drag.moved = true;
+  if(drag.moved) spawnStars(drag.px, drag.py, S.star===2 ? 3 : (S.star===1 ? 1 : 0));
+  toolEl.classList.toggle('drop-target', drag.moved && !inBoard(drag.px,drag.py));
+}
+
+function onUp(e){
+  if(!drag) return;
+  const d = drag;
+  drag = null;
+  toolEl.classList.remove('drop-target');
+
+  const s = L.boardSize;
+  let px = d.px, py = d.py;
+
+  // パレットを軽く叩いただけ → ボードの中ほどに置く
+  if(!d.fromBoard && !d.moved){
+    const g = geom(d.stone.t, d.stone.s, L.pxPerCm);
+    const m = g.radius/s;
+    d.stone.x = clamp(0.5 + (Math.random()-0.5)*0.3, m, 1-m);
+    d.stone.y = clamp(0.5 + (Math.random()-0.5)*0.3, m, 1-m);
+    stones.push(d.stone);
+    Audio_.sePlace(); spawnStars(L.boardX+d.stone.x*s, L.boardY+d.stone.y*s, S.star?6:0);
+    saveStones(); drawBoard(); startLoop();
+    return;
+  }
+
+  if(inBoard(px,py)){
+    const g = geom(d.stone.t, d.stone.s, L.pxPerCm);
+    const m = g.radius/s;
+    const lx = (px - L.boardX - (d.fromBoard ? d.grabX : 0))/s;
+    const ly = (py - L.boardY - (d.fromBoard ? d.grabY : 0))/s;
+    d.stone.x = clamp(lx, m, 1-m);
+    d.stone.y = clamp(ly, m, 1-m);
+    if(!d.fromBoard) stones.push(d.stone);
+    Audio_.sePlace();
+  }else{
+    // 道具置き場へ戻す＝消す
+    if(d.fromBoard){
+      const i = stones.indexOf(d.stone);
+      if(i>=0) stones.splice(i,1);
+      Audio_.seDrop();
+      spawnStars(px, py, S.star?8:0);
+    }
+  }
+  saveStones();
+  drawBoard();
+  startLoop();
+}
+
+/* ===================================================================
+   保存（PNG → 共有シート）
+   =================================================================== */
+function renderExport(sizePx){
+  const c = document.createElement('canvas');
+  c.width = sizePx; c.height = sizePx;
+  const x = c.getContext('2d');
+  x.fillStyle = '#FFFFFF';
+  x.fillRect(0,0,sizePx,sizePx);
+  const ppc = sizePx/CM_BOARD;
+  for(const st of stones){
+    drawStone(x, st.t, st.s, st.r, st.x*sizePx, st.y*sizePx, ppc, false);
+  }
+  return c;
+}
+function dataUrlToBlob(url){
+  const i = url.indexOf(',');
+  const bin = atob(url.slice(i+1));
+  const len = bin.length;
+  const arr = new Uint8Array(len);
+  for(let j=0;j<len;j++) arr[j] = bin.charCodeAt(j);
+  return new Blob([arr], {type:'image/png'});
+}
+/* Claude の公開ページ上でだけ使える保存口（ふつうのブラウザでは null） */
+let dlCap = null;
+if(window.claude && typeof window.claude.use === 'function'){
+  try{
+    window.claude.use('downloads')
+      .then(function(d){ dlCap = d; })
+      .catch(function(){});
+  }catch(e){}
+}
+
+function doSave(){
+  Audio_.seSave();
+  const canvas = renderExport(1600);
+  const url = canvas.toDataURL('image/png');     // ここまで同期。共有の操作をのがさない
+  const blob = dataUrlToBlob(url);
+  const name = 'ishi-moyou-' + new Date().toISOString().slice(0,19).replace(/[-:T]/g,'') + '.png';
+  const file = new File([blob], name, {type:'image/png'});
+
+  // 1) iPad の共有シート（写真に保存・プリントがここから）
+  if(navigator.canShare && navigator.canShare({files:[file]})){
+    navigator.share({files:[file], title:'いしの もよう'})
+      .catch(function(err){
+        if(err && err.name === 'AbortError') return;   // とじただけ
+        fallbackSave(url, blob, name);
+      });
+    return;
+  }
+  fallbackSave(url, blob, name);
+}
+
+function fallbackSave(url, blob, name){
+  // 2) Claude の公開ページ上の保存口
+  if(dlCap && typeof dlCap.save === 'function'){
+    try{
+      dlCap.save({filename:name, data:blob})
+        .catch(function(){ showSaveBox(url, name); });
+      return;
+    }catch(e){}
+  }
+  showSaveBox(url, name);
+}
+
+// 3) どちらも使えないとき：大きく出して、長押しで写真に入れてもらう
+function showSaveBox(url, name){
+  try{
+    if(window.top === window.self){
+      const a = document.createElement('a');
+      a.href = url; a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+    }
+  }catch(e){}
+  document.getElementById('save-img').src = url;
+  show('savebox');
+}
+
+/* ===================================================================
+   画面きりかえ
+   =================================================================== */
+let started = false;
+function show(id){ document.getElementById(id).hidden = false; }
+function hide(id){ document.getElementById(id).hidden = true; }
+
+function syncSegs(){
+  document.querySelectorAll('.seg').forEach(function(seg){
+    const key = seg.dataset.key;
+    const val = (key==='star') ? String(S.star) : (S[key] ? '1' : '0');
+    seg.querySelectorAll('button').forEach(function(b){
+      b.classList.toggle('on', b.dataset.v === val);
+    });
+  });
+}
+
+document.querySelectorAll('.seg').forEach(function(seg){
+  seg.addEventListener('click', function(e){
+    const b = e.target.closest('button'); if(!b) return;
+    const key = seg.dataset.key, v = b.dataset.v;
+    if(key === 'star') S.star = v|0;
+    else S[key] = (v === '1');
+    saveSettings(); syncSegs();
+    Audio_.init(); Audio_.resume();
+    if(key === 'bgm'){ S.bgm && started ? Audio_.startBgm() : Audio_.stopBgm(); }
+    if(key === 'se' && S.se) Audio_.sePick();
+    if(key === 'star' && S.star){
+      const r = seg.getBoundingClientRect();
+      spawnStars(r.left+r.width/2, r.top+r.height/2, S.star===2?14:6);
+      startLoop();
+    }
+  });
+});
+
+document.getElementById('btn-start').addEventListener('click', function(){
+  started = true;
+  hide('title');
+  Audio_.init(); Audio_.resume();
+  if(S.bgm) Audio_.startBgm();
+});
+function openSettings(){
+  Audio_.init(); Audio_.resume();
+  syncSegs(); show('settings');
+}
+document.getElementById('btn-settings').addEventListener('click', openSettings);
+document.getElementById('btn-gear').addEventListener('click', openSettings);
+document.getElementById('btn-settings-close').addEventListener('click', function(){
+  hide('settings');
+});
+document.getElementById('btn-clear').addEventListener('click', function(){ show('confirm'); });
+document.getElementById('btn-cancel').addEventListener('click', function(){ hide('confirm'); });
+document.getElementById('btn-do-clear').addEventListener('click', function(){
+  stones = [];
+  saveStones(); drawBoard(); hide('confirm');
+  Audio_.seClear();
+});
+document.getElementById('btn-save').addEventListener('click', doSave);
+document.getElementById('btn-savebox-close').addEventListener('click', function(){ hide('savebox'); });
+
+/* ===================================================================
+   起動
+   =================================================================== */
+document.addEventListener('pointerdown', onDown, {passive:false});
+document.addEventListener('pointermove', onMove, {passive:false});
+document.addEventListener('pointerup', onUp);
+document.addEventListener('pointercancel', onUp);
+document.addEventListener('gesturestart', function(e){ e.preventDefault(); });
+document.addEventListener('dblclick', function(e){ e.preventDefault(); });
+
+window.addEventListener('resize', layout);
+window.addEventListener('orientationchange', function(){ setTimeout(layout, 150); });
+
+loadAll();
+syncSegs();
+layout();
+
+})();
+</script>
+</body>
+</html>
