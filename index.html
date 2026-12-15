@@ -1704,8 +1704,7 @@ const PL = {
 const POND = {
   FILL0: 1.40, FILL1: 5.20,        // 水が じわじわ 満ちる
   VINE:  2.80,                     // まれに出る 蔦
-  FISH:  5.60,                     // 魚影が 現れはじめる
-  ALGAE: 6.00                      // 水面に 藻が 張りはじめる
+  FISH:  5.60                      // 魚影が 現れはじめる
 };
 
 /* 草の種類。葉のかたちと色をかえて「いろいろ生えてきた」ようにする */
@@ -1769,7 +1768,7 @@ function startPlanter(){
   for(const st of stones) st.roll = null;     // ころがり中なら 置き場所に すえる
   const pl = { t:0, rng:rng, pond:pond, shapes:shapes, base:base, bs:bs, ppc:ppc,
                seeds:[], vines:[], sprouts:[], bugs:[], drops:[], ripples:[],
-               algae:[], fish:[], glints:[], pondVine:null, pondSe:false,
+               fish:[], glints:[], pondVine:null, pondSe:false,
                pondCv:null, pondCtx:null, pondImg:null,
                fade:1, rainOff:false, chimes:0 };
 
@@ -1856,7 +1855,7 @@ function startPlanter(){
       if(!ok) continue;
       const r = rng();
       const kind = r < 0.74 ? 'ant' : (r < 0.88 ? 'dango' : 'tento');
-      pl.bugs.push({ kind:kind, x:x, y:y, a: rng()*Math.PI*2,
+      pl.bugs.push({ kind:kind, x:x, y:y, a: rng()*Math.PI*2, dist:0,
                      sz: ppc*(kind==='ant' ? 0.36+rng()*0.12 : (kind==='dango' ? 0.30+rng()*0.08 : 0.26+rng()*0.06)),
                      v:  ppc*(kind==='ant' ? 0.9+rng()*0.7 : (kind==='dango' ? 0.34+rng()*0.2 : 0.5+rng()*0.3)),
                      ph: rng()*9, at: PL.BUG + rng()*4.0,
@@ -1889,31 +1888,6 @@ function startPlanter(){
       }
     }
 
-    // 藻（8〜14枚、水面に浮かぶので石の上も可）
-    const na = 8 + Math.floor(rng()*7);
-    for(let i=0;i<na;i++){
-      const r = ppc*(0.35 + rng()*0.55);
-      const wf = wobble((rng()*1e9)|0, 0.30);
-      const pts = [];
-      const np = 40;
-      for(let j=0;j<np;j++){
-        const u = j/np, a = u*Math.PI*2, rr = r*wf(u);
-        pts.push([Math.cos(a)*rr, Math.sin(a)*rr]);
-      }
-      const mix = rng();
-      const cr = Math.round(84 + (110-84)*mix);
-      const cg = Math.round(138 + (160-138)*mix);
-      const cb = Math.round(84 + (90-84)*mix);
-      const ca = (0.20 + 0.08*rng()).toFixed(3);
-      pl.algae.push({
-        x: bs*(0.08+rng()*0.84), y: bs*(0.08+rng()*0.84),
-        path: pathFrom(pts), rot: rng()*Math.PI*2,
-        col: 'rgba('+cr+','+cg+','+cb+','+ca+')',
-        ph: rng()*Math.PI*2, k:0,
-        at: POND.ALGAE + rng()*3.5, spd: 0.16 + rng()*0.18
-      });
-    }
-
     // 魚影（5〜9匹、石を避けて板の内側に配置）
     const nf = 5 + Math.floor(rng()*5);
     for(let i=0;i<nf;i++){
@@ -1932,7 +1906,7 @@ function startPlanter(){
         x:x, y:y, a: rng()*Math.PI*2,
         len: len, base: ppc*(0.75 + rng()*0.65),
         depth: 0.70 + rng()*0.30,
-        ph: rng()*9, boost:0,
+        ph: rng()*9, boost:0, wave: rng()*Math.PI*2, bend:0,
         at: POND.FISH + rng()*3.5
       });
     }
@@ -2110,13 +2084,8 @@ function stepPlanter(dt){
   }
   // 虫
   for(const b of pl.bugs) stepBug(pl, b, dt);
-  // 池：藻と魚影
-  if(pl.pond){
-    for(const al of pl.algae){
-      if(t >= al.at && al.k < 1) al.k = Math.min(1, al.k + dt*al.spd);
-    }
-    for(const fi of pl.fish) stepFish(pl, fi, dt);
-  }
+  // 池：魚影
+  if(pl.pond){ for(const fi of pl.fish) stepFish(pl, fi, dt); }
 
   // 雨つぶ
   const vw = window.innerWidth, vh = window.innerHeight;
@@ -2162,6 +2131,7 @@ function stepBug(pl, b, dt){
   const nx = b.x + Math.cos(b.a)*b.v*dt, ny = b.y + Math.sin(b.a)*b.v*dt;
   if(nx < b.sz*0.6 || ny < b.sz*0.6 || nx > pl.bs-b.sz*0.6 || ny > pl.bs-b.sz*0.6) return;
   if(blocked(pl, nx, ny, b.sz*0.55)) return;            // 石には のらない
+  b.dist += Math.hypot(nx-b.x, ny-b.y);                 // 歩いたぶんだけ 脚が動く
   b.x = nx; b.y = ny;
 }
 
@@ -2169,6 +2139,9 @@ function stepBug(pl, b, dt){
 function stepFish(pl, f, dt){
   if(pl.t < f.at) return;
   f.ph += dt;
+  // 尾の振りは 泳ぐ速さに合わせる（速いほど 速く振る）
+  const sp = (0.55 + 0.45*Math.sin(f.ph*2.2))*(f.boost > 0 ? 1.8 : 1);
+  f.wave += Math.PI*2*(0.70 + 1.15*sp)*dt;
   if(f.boost > 0) f.boost = Math.max(0, f.boost - dt);
   else if(pl.rng() < dt*0.25) f.boost = 0.5;
   const v = f.base*(0.55 + 0.45*Math.sin(f.ph*2.2))*(f.boost > 0 ? 1.8 : 1);
@@ -2187,7 +2160,10 @@ function stepFish(pl, f, dt){
   }
   if(pick === null){ f.a += 2.6*dt; return; }
   const lim = 4.5*dt;
-  f.a += Math.max(-lim, Math.min(lim, pick)) + (pl.rng()-0.5)*0.8*dt;
+  const turn = Math.max(-lim, Math.min(lim, pick)) + (pl.rng()-0.5)*0.8*dt;
+  f.a += turn;
+  f.bend += ((dt>0 ? turn/dt : 0)*0.045 - f.bend)*Math.min(1, dt*5);   // 曲がるほど 体がしなる
+  f.bend = Math.max(-0.5, Math.min(0.5, f.bend));
   const nx = f.x + Math.cos(f.a)*v*dt, ny = f.y + Math.sin(f.a)*v*dt;
   if(nx < edge || ny < edge || nx > pl.bs-edge || ny > pl.bs-edge) return;
   if(blocked(pl, nx, ny, f.len*0.30)) return;
@@ -2390,24 +2366,65 @@ function drawBug(ctx, b, t){
   ctx.translate(b.x, b.y);
   ctx.rotate(b.a);
   if(b.kind === 'ant'){
+    /* 交互三脚（前脚・反対側の中脚・後脚 で ひと組）。
+       脚は歩いたきょりで動かすので、足が地面をすべらない。 */
+    const g = b.dist/(z*0.62)*Math.PI*2;
+    ctx.rotate(Math.sin(g)*0.05);                       // 歩くたび 体が すこし ふれる
+    const LEG = [                                 // [付け根x, 向き, 長さ, 位相のずれ, ひじの張り出しx]
+      [ z*0.085, 0.86, 0.44, -0.55,  0.13],             // 前
+      [ z*0.005, 1.60, 0.47,  0.00,  0.04],             // 中
+      [-z*0.075, 2.36, 0.50,  0.55, -0.14]              // 後
+    ];
     ctx.strokeStyle = BUGCOL; ctx.fillStyle = BUGCOL;
-    ctx.lineWidth = Math.max(0.9, z*0.072); ctx.lineCap = 'round';
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(0.8, z*0.045);
     ctx.beginPath();
-    for(let i=0;i<3;i++){
-      const bx = (-0.12 + i*0.17)*z, sw = Math.sin(w + i*2.1)*0.22;
-      for(const s of [1,-1]){
-        ctx.moveTo(bx, 0);
-        ctx.quadraticCurveTo(bx + z*0.10, s*z*0.26, bx + z*(0.13+sw), s*z*0.45);
+    for(const sd of [1,-1]){
+      for(let k=0;k<3;k++){
+        const [ax, dir, ln, lead, elb] = LEG[k];
+        // 前脚と後脚は こちら側、中脚は 向こう側 と ひと組になる
+        const tri = (k === 1) ? (sd > 0 ? 1 : 0) : (sd > 0 ? 0 : 1);
+        const ph  = g + tri*Math.PI + lead;
+        const sw  = Math.sin(ph);                       // + のとき 前へ ふり出す
+        const lift = Math.max(0, sw);                   // ふり出し中は ひざが 高く見える
+        const ay = sd*z*0.075;
+        const fx = ax + Math.cos(dir)*ln*z + sw*z*0.17;
+        const fy = ay + sd*Math.sin(dir)*ln*z*(1 - lift*0.10);
+        // ひざ：脚の途中を 前（前脚）／後ろ（後脚）へ 張り出させて、くの字にする
+        const kx = ax + (fx-ax)*0.52 + z*elb*(1 + lift*0.35);
+        const ky = ay + (fy-ay)*0.52;
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(kx, ky);
+        ctx.lineTo(fx, fy);
+        ctx.lineTo(fx - z*0.07, fy + sd*z*0.035);       // 足さき
       }
     }
-    ctx.moveTo(z*0.26, 0);
-    ctx.quadraticCurveTo(z*0.40, -z*0.14, z*0.46 + Math.sin(w)*z*0.04, -z*0.28);
-    ctx.moveTo(z*0.26, 0);
-    ctx.quadraticCurveTo(z*0.40,  z*0.14, z*0.46 - Math.sin(w)*z*0.04,  z*0.28);
     ctx.stroke();
-    ctx.beginPath(); ctx.ellipse(-z*0.33, 0, z*0.21, z*0.165, 0, 0, Math.PI*2); ctx.fill();
-    ctx.beginPath(); ctx.ellipse(-z*0.02, 0, z*0.145, z*0.115, 0, 0, Math.PI*2); ctx.fill();
-    ctx.beginPath(); ctx.ellipse( z*0.24, 0, z*0.135, z*0.115, 0, 0, Math.PI*2); ctx.fill();
+    // 触角：ひじで折れる（脚より細い）
+    ctx.lineWidth = Math.max(0.6, z*0.030);
+    const aw = Math.sin(g*0.5)*0.05;
+    ctx.beginPath();
+    for(const sd of [1,-1]){
+      const hx = z*0.32, hy = sd*z*0.05;
+      const ex = hx + z*0.13, ey = hy + sd*z*0.10;
+      ctx.moveTo(hx, hy);
+      ctx.lineTo(ex, ey);
+      ctx.lineTo(ex + z*(0.12+aw), ey + sd*z*0.03);
+    }
+    ctx.stroke();
+    // おなか → 腰 → 胸 → 頭
+    ctx.beginPath(); ctx.ellipse(-z*0.345, 0, z*0.215, z*0.160, -0.10, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(-z*0.160, 0, z*0.050, z*0.042, 0, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(-z*0.010, 0, z*0.165, z*0.105, -0.12, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse( z*0.235, 0, z*0.150, z*0.132, 0, 0, Math.PI*2); ctx.fill();
+    // あご
+    ctx.lineWidth = Math.max(0.8, z*0.045);
+    ctx.beginPath();
+    for(const sd of [1,-1]){
+      ctx.moveTo(z*0.36, sd*z*0.05);
+      ctx.quadraticCurveTo(z*0.44, sd*z*0.10, z*0.46, sd*z*0.02);
+    }
+    ctx.stroke();
   }else if(b.kind === 'dango'){
     ctx.fillStyle = '#6B6257';
     ctx.beginPath(); ctx.ellipse(0, 0, z*0.52, z*0.34, 0, 0, Math.PI*2); ctx.fill();
@@ -2422,7 +2439,7 @@ function drawBug(ctx, b, t){
     ctx.strokeStyle = '#4A443B'; ctx.lineCap='round';
     ctx.beginPath();
     for(let i=0;i<3;i++){
-      const bx = (-0.2 + i*0.2)*z, sw = Math.sin(w*0.7 + i*2)*0.1;
+      const bx = (-0.2 + i*0.2)*z, sw = Math.sin(b.dist/(z*0.5) + i*2.1)*0.1;
       for(const s of [1,-1]){ ctx.moveTo(bx, s*z*0.26); ctx.lineTo(bx+z*sw, s*z*0.42); }
     }
     ctx.stroke();
@@ -2542,60 +2559,111 @@ function drawPond(ctx, pl, t){
   ctx.restore();
 }
 
-/* --- 藻（水面に漂う不定形のかたまり・輪郭線なし） --- */
-function drawAlgae(ctx, al, t, pl){
-  if(al.k <= 0) return;
-  const k = al.k*al.k*(3-2*al.k);
-  const dx = Math.sin(t*0.35 + al.ph)*pl.ppc*0.10;
-  const dy = Math.cos(t*0.28 + al.ph*1.3)*pl.ppc*0.06;
-  ctx.save();
-  ctx.translate(al.x + dx, al.y + dy);
-  ctx.rotate(al.rot + Math.sin(t*0.2 + al.ph)*0.08);
-  ctx.scale(k, k);
-  ctx.fillStyle = al.col;
-  ctx.fill(al.path);
-  ctx.restore();
+/* --- 魚影 ---
+   体の中心線を、頭から尾へ進む波で曲げる（carangiform。ふれ幅は尾に向かって
+   二次で増える a(u)=0.02-0.08u+0.16u²、波長はほぼ体長ひとつぶん）。
+   その中心線に太さをつけて輪郭にし、尾は中心線の最後の向きに生やすので、
+   体のうねりがそのまま尾びれの振りになる。 */
+const FISH_W = [0.16,0.52,0.76,0.92,1.00,1.00,0.95,0.88,0.79,0.69,0.58,0.47,0.36,0.26,0.18,0.11];
+
+function fishOutline(fi, L){
+  const N = FISH_W.length, W = L*0.135;
+  const nose = L*0.50, bodyL = L*0.84;
+  const cx = new Array(N), cy = new Array(N);
+  for(let i=0;i<N;i++){
+    const u = i/(N-1);
+    const amp = L*(0.02 - 0.08*u + 0.16*u*u);
+    cx[i] = nose - u*bodyL;
+    cy[i] = amp*Math.sin(5.6*u - fi.wave) + fi.bend*u*u*L*0.5;   // 曲がるときは 体も曲がる
+  }
+  const up = [], dn = [];
+  for(let i=0;i<N;i++){
+    const a = Math.max(0,i-1), b = Math.min(N-1,i+1);
+    let tx = cx[b]-cx[a], ty = cy[b]-cy[a];
+    const m = Math.hypot(tx,ty) || 1; tx/=m; ty/=m;
+    const w = W*FISH_W[i];
+    up.push([cx[i] - ty*w, cy[i] + tx*w]);
+    dn.push([cx[i] + ty*w, cy[i] - tx*w]);
+  }
+  // 尾びれ：付け根の向きのまま うしろへ伸ばし、先を二つに割る
+  const a = N-2, b = N-1;
+  let tx = cx[b]-cx[a], ty = cy[b]-cy[a];
+  const m = Math.hypot(tx,ty) || 1; tx/=m; ty/=m;
+  const px = -ty, py = tx;
+  const ex = cx[b], ey = cy[b];
+  const fl = L*0.145, sp = L*0.115;
+  const tail = [
+    [ex + tx*fl + px*sp, ey + ty*fl + py*sp],      // 上の先
+    [ex + tx*fl*0.34,    ey + ty*fl*0.34],         // 切れこみ
+    [ex + tx*fl - px*sp, ey + ty*fl - py*sp]       // 下の先
+  ];
+  return { up:up, dn:dn, tail:tail, cx:cx, cy:cy, W:W };
 }
 
-/* --- 魚影（紡錘形＋三角の尾・輪郭線なし・塗りだけ） --- */
+function smoothPath(ctx, pts, cont){
+  if(cont) ctx.lineTo(pts[0][0], pts[0][1]);
+  else     ctx.moveTo(pts[0][0], pts[0][1]);
+  for(let i=1;i<pts.length-1;i++){
+    const mx = (pts[i][0]+pts[i+1][0])/2, my = (pts[i][1]+pts[i+1][1])/2;
+    ctx.quadraticCurveTo(pts[i][0], pts[i][1], mx, my);
+  }
+  const e = pts[pts.length-1];
+  ctx.lineTo(e[0], e[1]);
+}
+
 function drawFish(ctx, fi, t, pl){
   if(t < fi.at) return;
-  const appear = Math.min(1, (t - fi.at)/0.8);
-  const Lf = fi.len*fi.depth;
-  const Wf = Lf*0.30;
-  const wag = Math.sin(fi.ph*7)*0.22;
-  const wobX = Math.sin(t*3 + fi.ph)*pl.ppc*0.03;
+  const appear = Math.min(1, (t - fi.at)/0.9);
+  const L = fi.len*fi.depth;
+  const o = fishOutline(fi, L);
+  const wobX = Math.sin(t*3 + fi.ph)*pl.ppc*0.03;      // 水面のゆらぎで 影がぶれる
   const wobY = Math.cos(t*2.6 + fi.ph*1.2)*pl.ppc*0.02;
+  const al = 0.30*(0.55 + 0.45*fi.depth)*appear;        // 深いほど うすい
 
   ctx.save();
   ctx.translate(fi.x + wobX, fi.y + wobY);
   ctx.rotate(fi.a);
-  ctx.fillStyle = 'rgba(28,44,46,'+(0.34*fi.depth*appear).toFixed(3)+')';
 
-  // 後半（中心から後ろ）を wag ラジアン曲げた尾の付け根と尾びれ
-  const tailBaseLen = Lf*0.44;
-  const bx = -Math.cos(wag)*tailBaseLen;
-  const by =  Math.sin(wag)*tailBaseLen;
-  const tailLen = Lf*0.24;
-  const tailSpread = Wf*0.62;
-  const wag2 = wag*1.65;
-  const tx = bx - Math.cos(wag2)*tailLen;
-  const ty = by + Math.sin(wag2)*tailLen;
-  const px = -Math.sin(wag2)*tailSpread;
-  const py = -Math.cos(wag2)*tailSpread;
+  // 胸びれ（頭のうしろで ひらひら）
+  const pi = 3;                                         // u ≒ 0.2 あたり
+  const fx = o.cx[pi], fy = o.cy[pi], fw = o.W*FISH_W[pi];
+  const flap = Math.sin(fi.wave*2.1 + 1.1)*0.045;
+  ctx.fillStyle = 'rgba(28,44,46,'+(al*0.5).toFixed(3)+')';
+  for(const sgn of [1,-1]){
+    ctx.beginPath();
+    ctx.moveTo(fx + L*0.02, fy + sgn*fw*0.9);
+    ctx.quadraticCurveTo(fx - L*0.07, fy + sgn*(fw + L*(0.085+flap*sgn)),
+                         fx - L*0.13, fy + sgn*fw*0.75);
+    ctx.closePath();
+    ctx.fill();
+  }
 
+  // 体＋尾（ひとつづきの影。ふちは やわらかく）
+  ctx.shadowColor = 'rgba(28,44,46,'+(al*0.75).toFixed(3)+')';
+  ctx.shadowBlur = pl.ppc*(0.07 + (1-fi.depth)*0.55);
+  ctx.fillStyle = 'rgba(28,44,46,'+al.toFixed(3)+')';
   ctx.beginPath();
-  // 頭〜胴の紡錘形（2次曲線2本）
-  ctx.moveTo(Lf*0.50, 0);
-  ctx.quadraticCurveTo(Lf*0.14, -Wf*0.58, bx, by);
-  // 三角の尾
-  ctx.lineTo(tx + px, ty + py);
-  ctx.lineTo(tx - px, ty - py);
-  ctx.lineTo(bx, by);
-  // 下側の胴から頭へ戻る
-  ctx.quadraticCurveTo(Lf*0.14,  Wf*0.58, Lf*0.50, 0);
+  smoothPath(ctx, o.up);
+  ctx.lineTo(o.tail[0][0], o.tail[0][1]);
+  ctx.quadraticCurveTo(o.tail[1][0], o.tail[1][1], o.tail[2][0], o.tail[2][1]);
+  smoothPath(ctx, o.dn.slice().reverse(), true);   // ひとつづきの輪郭にする
+                                                   // （道を切ると 重なりが 抜けて穴になる）
   ctx.closePath();
   ctx.fill();
+  ctx.shadowBlur = 0;
+
+  // 背すじ（上から見たときの 体の厚み）。ひとつづきの帯にする
+  ctx.fillStyle = 'rgba(18,32,34,'+(al*0.26).toFixed(3)+')';
+  ctx.shadowColor = 'rgba(18,32,34,'+(al*0.20).toFixed(3)+')';
+  ctx.shadowBlur = pl.ppc*0.06;
+  const N = o.cx.length, band = [], q = 0.34;
+  for(let i=2;i<=N-5;i++) band.push([o.cx[i] + (o.up[i][0]-o.cx[i])*q, o.cy[i] + (o.up[i][1]-o.cy[i])*q]);
+  for(let i=N-5;i>=2;i--)  band.push([o.cx[i] + (o.dn[i][0]-o.cx[i])*q, o.cy[i] + (o.dn[i][1]-o.cy[i])*q]);
+  ctx.beginPath();
+  smoothPath(ctx, band);
+  ctx.closePath();
+  ctx.fill();
+  ctx.shadowBlur = 0;
   ctx.restore();
 }
 
@@ -2646,11 +2714,6 @@ function drawPlanter(ctx, vw, vh){
       ctx.ellipse(r.x, r.y, r.max*k, r.max*k*0.62, 0, 0, Math.PI*2);
       ctx.stroke();
     }
-    ctx.globalAlpha = f;
-  }
-  // 藻（水面）
-  if(pl.pond){
-    for(const al of pl.algae) drawAlgae(ctx, al, t, pl);
     ctx.globalAlpha = f;
   }
   // 種
