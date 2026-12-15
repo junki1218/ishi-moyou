@@ -1246,6 +1246,7 @@ function drawBoard(){
   }
   for(const st of stones){
     if(drag && drag.stone === st) continue;
+    if(st.fly) continue;                      // いま もどっている最中
     if(st.roll){
       // ころころ ころがって いるところ
       const k = Math.min(1, st.roll.t/st.roll.dur);
@@ -2378,12 +2379,13 @@ function startLoop(){
       }
     }
     if(planter) stepPlanter(dt);
+    if(backFly) stepBackFly(dt);
     if(anyAnim || boardDirty || planter){ boardDirty = false; drawBoard(); }
 
     if(smash) stepSmash(dt);
 
     drawFx();
-    if(drag || particles.length || anyAnim || smash || planter){ rafId = requestAnimationFrame(tick); }
+    if(drag || particles.length || anyAnim || smash || planter || backFly){ rafId = requestAnimationFrame(tick); }
     else { rafId = 0; fctx.clearRect(0,0,window.innerWidth,window.innerHeight); drawBoard(); }
   };
   rafId = requestAnimationFrame(tick);
@@ -2420,6 +2422,7 @@ function drawFx(){
   fctx.clearRect(0,0,vw,vh);
 
   if(planter) drawPlanter(fctx, vw, vh);
+  if(backFly) drawBackFly(fctx, vw, vh);
 
   for(const p of particles){
     const k = 1 - p.life/p.max;
@@ -2563,15 +2566,74 @@ function rollTo(st, fromX, fromY, to){
               spin: turns*Math.PI*2*sign };
   Audio_.seRoll(st.roll.dur);
 }
-/* ぶつかって もどす */
-function pushBack(st, fromX, fromY){
-  st.roll = { x0:fromX, y0:fromY, t:0, dur:0.24, spin:0 };
+/* ぶつかって もどる。
+   まわりを暗くして、もどる石だけを明るいまま ゆっくり運ぶので、
+   「いま なにが起きたか」が見て分かる。 */
+const FLY = { dimIn:0.18, hold:0.52, move:0.82, out:0.26 };
+let backFly = null;
+function flyBack(look, x0, y0, x1, y1, toChip, boardStone){
+  backFly = { t:0, x0:x0, y0:y0, x1:x1, y1:y1, look:look,
+              stone: boardStone || null,
+              sc1: toChip ? (L.chipScale || 1) : 1 };
+  if(boardStone) boardStone.fly = true;
   Audio_.seBack();
+  startLoop();
+}
+function stepBackFly(dt){
+  const f = backFly; if(!f) return;
+  f.t += dt;
+  if(f.stone && f.stone.fly && f.t >= FLY.hold + FLY.move){
+    f.stone.fly = false;                  // 板の上に もどってきた
+    bounce(f.stone);
+    Audio_.sePlace();
+    boardDirty = true;
+  }
+  if(f.t >= FLY.hold + FLY.move + FLY.out) backFly = null;
+}
+function drawBackFly(ctx, vw, vh){
+  const f = backFly;
+  const t = f.t, hold = FLY.hold, move = FLY.move;
+  // まわりを暗く
+  let dim;
+  if(t < FLY.dimIn)            dim = t/FLY.dimIn;
+  else if(t < hold + move)     dim = 1;
+  else                         dim = 1 - (t - hold - move)/FLY.out;
+  dim = clamp(dim, 0, 1)*0.50;
+  ctx.fillStyle = 'rgba(30,24,16,'+dim.toFixed(3)+')';
+  ctx.fillRect(0, 0, vw, vh);
+
+  if(f.stone && !f.stone.fly) return;     // もう板の上にいる
+  const k = t <= hold ? 0 : Math.min(1, (t-hold)/move);
+  const e = k < 0.5 ? 2*k*k : 1 - Math.pow(-2*k+2, 2)/2;   // そっと出て そっと止まる
+  const x = f.x0 + (f.x1-f.x0)*e;
+  const y = f.y0 + (f.y1-f.y0)*e;
+  const sc = 1 + (f.sc1-1)*e;
+  // 待っているあいだ、ちいさく 首をふる（だめ、の合図）
+  let tilt = 0;
+  if(t < hold) tilt = Math.sin(t*26)*0.085*Math.max(0, 1 - t/0.42);
+  const R = geom(f.look.t, f.look.s, L.pxPerCm).radius;
+
+  ctx.save();
+  // 石のまわりだけ 明るく
+  const gl = ctx.createRadialGradient(x, y, R*0.4, x, y, R*2.9);
+  gl.addColorStop(0, 'rgba(255,245,215,0.50)');
+  gl.addColorStop(0.5,'rgba(255,245,215,0.16)');
+  gl.addColorStop(1, 'rgba(255,245,215,0)');
+  ctx.fillStyle = gl;
+  ctx.fillRect(x-R*3, y-R*3, R*6, R*6);
+
+  ctx.globalAlpha = (f.stone || t < hold + move) ? 1 : Math.max(0, 1 - (t-hold-move)/FLY.out);
+  ctx.translate(x, y);
+  ctx.rotate(tilt);
+  ctx.scale(sc, sc);
+  drawStone(ctx, f.look.t, f.look.s, f.look.r, 0, 0, L.pxPerCm, true);
+  ctx.restore();
 }
 
 function onDown(e){
   if(!started || smash) return;
   if(planter) return;                 // プランターの間は 石を さわれない
+  if(backFly) return;                 // 石がもどっている間は 待つ
   if(document.querySelector('.screen:not([hidden])')) return;
   const px = e.clientX, py = e.clientY;
   const chip = e.target.closest ? e.target.closest('.chip') : null;
@@ -2579,7 +2641,9 @@ function onDown(e){
   if(chip){
     const p = PALETTE[chip.dataset.idx|0];
     const st = { t:p.type, r:p.rot, x:0, y:0, s:newSeed() };
+    const cr = chip.getBoundingClientRect();
     drag = { stone:st, fromBoard:false, px:px, py:py, grabX:0, grabY:0,
+             homeX: cr.left + cr.width/2, homeY: cr.top + cr.height/2,
              startX:px, startY:py, moved:false, held:0, shaking:false, shakeT:0 };
     Audio_.sePick();
     e.preventDefault();
@@ -2657,11 +2721,7 @@ function onUp(e){
         const to = rollTarget(d.stone, bx, by, null, null);
         if(to){ stones.push(d.stone); rollTo(d.stone, bx, by, to); saveStones(); drawBoard(); startLoop(); return; }
       }
-      Audio_.seBack();
-      spawnStars(px, py, 0);
-      toolEl.classList.add('drop-target');
-      setTimeout(function(){ toolEl.classList.remove('drop-target'); }, 220);
-      startLoop();
+      flyBack(d.stone, L.boardX + bx*s, L.boardY + by*s, d.homeX, d.homeY, true, null);
       return;
     }
     stones.push(d.stone);
@@ -2701,12 +2761,11 @@ function onUp(e){
         spawnStars(px, py, S.star?3:0);
       }else if(d.fromBoard){
         d.stone.x = d.ox; d.stone.y = d.oy;      // もとの場所へ もどる
-        pushBack(d.stone, nx, ny);
+        flyBack(d.stone, px, py,
+                L.boardX + d.ox*s, L.boardY + d.oy*s, false, d.stone);
       }else{
-        // パレットから来た石は、置かずに もどす
-        Audio_.seBack();
-        toolEl.classList.add('drop-target');
-        setTimeout(function(){ toolEl.classList.remove('drop-target'); }, 220);
+        // パレットから来た石は、出てきた材料の所へ もどる
+        flyBack(d.stone, px, py, d.homeX, d.homeY, true, null);
       }
       saveStones(); drawBoard(); startLoop();
       return;
