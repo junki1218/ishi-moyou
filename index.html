@@ -414,6 +414,12 @@
       </div>
     </div>
     <div class="setting">
+      <span class="name">かさねたら</span>
+      <div class="seg" data-key="roll">
+        <button data-v="0">もどる</button><button data-v="1">ころがる</button>
+      </div>
+    </div>
+    <div class="setting">
       <span class="name">プランター</span>
       <div class="seg" data-key="planter">
         <button data-v="1">あり</button><button data-v="0">なし</button>
@@ -599,7 +605,27 @@ function geom(type, seed, pxPerCm){
   }
   let rad = 0;
   for(const p of pts) rad = Math.max(rad, Math.hypot(p[0],p[1]));
-  g = { path: pathFrom(pts), pts: pts, R, radius: rad };
+  // 角度ごとの半径（64方向）。石が重なっているかを見るのに使う
+  const N = 64, rr = new Float64Array(N); rr.fill(-1);
+  for(const q of pts){
+    let a = Math.atan2(q[1], q[0]); if(a < 0) a += Math.PI*2;
+    const i = Math.min(N-1, Math.floor(a/(Math.PI*2)*N));
+    const r = Math.hypot(q[0], q[1]);
+    if(r > rr[i]) rr[i] = r;
+  }
+  for(let pass=0; pass<N; pass++){
+    let holes = 0;
+    for(let i=0;i<N;i++){
+      if(rr[i] >= 0) continue;
+      const a = rr[(i-1+N)%N], b = rr[(i+1)%N];
+      if(a>=0 && b>=0) rr[i] = (a+b)/2;
+      else if(a>=0) rr[i] = a;
+      else if(b>=0) rr[i] = b;
+      else holes++;
+    }
+    if(!holes) break;
+  }
+  g = { path: pathFrom(pts), pts: pts, R, radius: rad, rr: rr, rrN: N };
   if(geomCache.size > 400) geomCache.clear();
   geomCache.set(key, g);
   return g;
@@ -880,6 +906,20 @@ const Audio_ = {
     }catch(e){}
   },
   seSprout(){ this.tone(880, 0.22, 'sine', 0.10, 1320); },
+  /* ころころ：木の音を だんだん ゆっくりにして鳴らす */
+  seRoll(dur){
+    if(!this.ctx || !S.se) return;
+    const n = Math.max(3, Math.min(7, Math.round(dur*8)));
+    for(let i=0;i<n;i++){
+      const k = i/n;
+      setTimeout((function(kk){ return function(){
+        Audio_.tone(430 - kk*90, 0.055, 'triangle', 0.13*(1-kk*0.55));
+        Audio_.noise(0.035, 1200, 1.4, 0.07*(1-kk*0.6));
+      };})(k), Math.round(dur*1000*(k*k*0.55 + k*0.45)));
+    }
+  },
+  /* ぶつかって もどる */
+  seBack(){ this.noise(0.06, 900, 1.0, 0.16); this.tone(300, 0.11, 'triangle', 0.14, 190); },
 
   seSmash(){
     this.init();
@@ -975,7 +1015,7 @@ const Audio_ = {
 /* ===================================================================
    設定・保存データ
    =================================================================== */
-const S = { bgm:true, se:true, star:1, droprot:true, crack:true, planter:false };
+const S = { bgm:true, se:true, star:1, droprot:true, crack:true, planter:false, roll:false };
 let stones = [];
 function newSeed(){ return ((Math.random()*0x7FFFFFF0)|0) + 1; }
 let playerName = '';   // いんさつ した えの したに 出す なまえ
@@ -1013,6 +1053,7 @@ function loadAll(){
       S.droprot = (s.droprot === undefined) ? true : !!s.droprot;
       S.crack   = (s.crack   === undefined) ? true : !!s.crack;
       S.planter = (s.planter === true);            // 既定は なし
+      S.roll    = (s.roll    === true);            // 既定は もどる
     }
   }catch(e){}
   // 前の版が置いていった石が残っていたら片付ける
@@ -1205,7 +1246,14 @@ function drawBoard(){
   }
   for(const st of stones){
     if(drag && drag.stone === st) continue;
-    if(st.a){
+    if(st.roll){
+      // ころころ ころがって いるところ
+      const k = Math.min(1, st.roll.t/st.roll.dur);
+      const e = 1 - Math.pow(1-k, 2.3);              // はやく出て ゆっくり 止まる
+      const x = (st.roll.x0 + (st.x - st.roll.x0)*e)*s;
+      const y = (st.roll.y0 + (st.y - st.roll.y0)*e)*s;
+      drawStone(bctx, st.t, st.s, st.r + st.roll.spin*e, x, y, L.pxPerCm, false);
+    }else if(st.a){
       // 置いた瞬間だけ、つぶれて ふくらんで 落ち着く（操作の結果を伝える動き）
       const k = st.a.t/st.a.dur;
       const e = Math.sin(k*Math.PI*2.2)*Math.exp(-k*4.5);
@@ -1654,26 +1702,7 @@ const ramp = function(t,a,b){ return t<=a ? 0 : (t>=b ? 1 : (t-a)/(b-a)); };
 /* --- 石のかたちを「角度ごとの半径」で持つ（蔦と虫が使う） --- */
 function stoneShape(st){
   const g = geom(st.t, st.s, L.pxPerCm);
-  const N = 64, rr = new Float64Array(N); rr.fill(-1);
-  for(const q of g.pts){
-    let a = Math.atan2(q[1], q[0]); if(a < 0) a += Math.PI*2;
-    const i = Math.min(N-1, Math.floor(a/(Math.PI*2)*N));
-    const r = Math.hypot(q[0], q[1]);
-    if(r > rr[i]) rr[i] = r;
-  }
-  for(let pass=0; pass<N; pass++){          // 点の来なかった角度は となりから埋める
-    let holes = 0;
-    for(let i=0;i<N;i++){
-      if(rr[i] >= 0) continue;
-      const a = rr[(i-1+N)%N], b = rr[(i+1)%N];
-      if(a>=0 && b>=0) rr[i] = (a+b)/2;
-      else if(a>=0) rr[i] = a;
-      else if(b>=0) rr[i] = b;
-      else holes++;
-    }
-    if(!holes) break;
-  }
-  return { st:st, g:g, N:N, rr:rr, rot:st.r, moss:[],
+  return { st:st, g:g, N:g.rrN, rr:g.rr, rot:st.r, moss:[],
            cx: st.x*L.boardSize, cy: st.y*L.boardSize, max: g.radius };
 }
 function localR(sh, a){
@@ -1711,6 +1740,7 @@ function startPlanter(){
   bx.setTransform(dpr,0,0,dpr,0,0);
   for(const st of stones) drawStone(bx, st.t, st.s, st.r, st.x*bs, st.y*bs, ppc, false);
 
+  for(const st of stones) st.roll = null;     // ころがり中なら 置き場所に すえる
   const pl = { t:0, rng:rng, shapes:shapes, base:base, bs:bs, ppc:ppc,
                seeds:[], vines:[], sprouts:[], bugs:[], drops:[], ripples:[],
                fade:1, rainOff:false, chimes:0 };
@@ -2337,6 +2367,11 @@ function startLoop(){
     // 置いたときのバウンド
     let anyAnim = false;
     for(const st of stones){
+      if(st.roll){
+        st.roll.t += dt;
+        if(st.roll.t >= st.roll.dur){ st.roll = null; bounce(st); Audio_.sePlace(); }
+        anyAnim = true;
+      }
       if(st.a){
         st.a.t += dt;
         if(st.a.t >= st.a.dur) st.a = null; else anyAnim = true;
@@ -2453,6 +2488,87 @@ function drawFx(){
   }
 }
 
+/* ===================================================================
+   石が かさなっているか
+   =================================================================== */
+function polarR(g, a){
+  let t = a % (Math.PI*2); if(t < 0) t += Math.PI*2;
+  const f = t/(Math.PI*2)*g.rrN, i = Math.floor(f), k = f - i;
+  const r0 = g.rr[i % g.rrN], r1 = g.rr[(i+1) % g.rrN];
+  return r0 + (r1-r0)*k;
+}
+function stoneRAt(st, worldA){
+  return polarR(geom(st.t, st.s, L.pxPerCm), worldA - st.r);
+}
+/* その場所に置いたら、どれかに かさなるか（かさなる相手を返す） */
+function overlapAt(st, x, y, skip){
+  const s = L.boardSize;
+  for(const o of stones){
+    if(o === st || o === skip) continue;
+    const dx = (o.x - x)*s, dy = (o.y - y)*s;
+    const d = Math.hypot(dx, dy);
+    if(d < 0.6) return o;
+    const th = Math.atan2(dy, dx);
+    if(d < stoneRAt(st, th) + stoneRAt(o, th + Math.PI)) return o;
+  }
+  return null;
+}
+/* ころがる先をさがす。ひっぱってきた向きがあれば その延長から、
+   なければ ばらばらの向きから、8方向を順に あたる */
+function rollTarget(st, x, y, prefA, skip){
+  const s = L.boardSize, ppc = L.pxPerCm;
+  const g = geom(st.t, st.s, ppc);
+  const m = g.radius/s;
+  const coarse = (ppc*0.26)/s;                     // まず 2.6mm きざみで さがし
+  const fine   = (ppc*0.045)/s;                    // 見つけたら 0.45mm きざみで つめる
+  const maxN   = Math.ceil(1.5/coarse);
+  const order = [];
+  if(prefA === null){
+    const b = Math.floor(Math.random()*8);
+    for(let k=0;k<8;k++) order.push((b+k)%8);
+  }else{
+    const b = Math.round(prefA/(Math.PI/4));
+    for(const k of [0,1,-1,2,-2,3,-3,4]) order.push(((b+k)%8+8)%8);
+  }
+  for(const dir of order){
+    const a = dir*Math.PI/4, cx = Math.cos(a), cy = Math.sin(a);
+    for(let n=1;n<=maxN;n++){
+      const nx = x + cx*coarse*n, ny = y + cy*coarse*n;
+      if(nx < m || ny < m || nx > 1-m || ny > 1-m) break;   // 板のはしで おしまい
+      if(overlapAt(st, nx, ny, skip)) continue;
+      // 見つかったら、ぎりぎりまで 手前に もどす
+      let bx = nx, by = ny;
+      for(let k=1;k<=6;k++){
+        const tx = nx - cx*fine*k, ty = ny - cy*fine*k;
+        if(tx < m || ty < m || tx > 1-m || ty > 1-m) break;
+        if(overlapAt(st, tx, ty, skip)) break;
+        bx = tx; by = ty;
+      }
+      return { x:bx, y:by, a:a };
+    }
+  }
+  return null;
+}
+/* ころころ ころがして置く */
+function rollTo(st, fromX, fromY, to){
+  const s = L.boardSize;
+  const g = geom(st.t, st.s, L.pxPerCm);
+  const dist = Math.hypot((to.x-fromX)*s, (to.y-fromY)*s);
+  st.x = to.x; st.y = to.y;
+  const turns = Math.max(1, Math.round(dist/(2*Math.PI*g.radius)));
+  const c = Math.cos(to.a);
+  const sign = c > 0.01 ? 1 : (c < -0.01 ? -1 : (Math.random()<0.5 ? 1 : -1));
+  st.roll = { x0:fromX, y0:fromY, t:0,
+              dur: clamp(dist/(L.pxPerCm*6.5), 0.26, 0.90),
+              spin: turns*Math.PI*2*sign };
+  Audio_.seRoll(st.roll.dur);
+}
+/* ぶつかって もどす */
+function pushBack(st, fromX, fromY){
+  st.roll = { x0:fromX, y0:fromY, t:0, dur:0.24, spin:0 };
+  Audio_.seBack();
+}
+
 function onDown(e){
   if(!started || smash) return;
   if(planter) return;                 // プランターの間は 石を さわれない
@@ -2475,8 +2591,8 @@ function onDown(e){
     const st = hitStone(px,py);
     if(st){
       const s = L.boardSize;
-      st.a = null;
-      drag = { stone:st, fromBoard:true, px:px, py:py,
+      st.a = null; st.roll = null;        // ころがっている途中でも つかめる
+      drag = { stone:st, fromBoard:true, px:px, py:py, ox:st.x, oy:st.y,
                grabX:(px - L.boardX) - st.x*s,
                grabY:(py - L.boardY) - st.y*s,
                startX:px, startY:py, moved:false, held:0, shaking:false, shakeT:0 };
@@ -2528,8 +2644,26 @@ function onUp(e){
   if(!d.fromBoard && !d.moved){
     const g = geom(d.stone.t, d.stone.s, L.pxPerCm);
     const m = g.radius/s;
-    d.stone.x = clamp(0.5 + (Math.random()-0.5)*0.3, m, 1-m);
-    d.stone.y = clamp(0.5 + (Math.random()-0.5)*0.3, m, 1-m);
+    let bx = 0.5, by = 0.5, free = false;
+    for(let i=0;i<60;i++){                      // あいている所をさがす
+      const w = 0.3 + i*0.012;
+      bx = clamp(0.5 + (Math.random()-0.5)*w, m, 1-m);
+      by = clamp(0.5 + (Math.random()-0.5)*w, m, 1-m);
+      if(!overlapAt(d.stone, bx, by, null)){ free = true; break; }
+    }
+    d.stone.x = bx; d.stone.y = by;
+    if(!free){                                   // どこも いっぱい
+      if(S.roll){
+        const to = rollTarget(d.stone, bx, by, null, null);
+        if(to){ stones.push(d.stone); rollTo(d.stone, bx, by, to); saveStones(); drawBoard(); startLoop(); return; }
+      }
+      Audio_.seBack();
+      spawnStars(px, py, 0);
+      toolEl.classList.add('drop-target');
+      setTimeout(function(){ toolEl.classList.remove('drop-target'); }, 220);
+      startLoop();
+      return;
+    }
     stones.push(d.stone);
     bounce(d.stone);
     Audio_.sePlace();
@@ -2552,8 +2686,33 @@ function onUp(e){
     const m = g.radius/s;
     const lx = (px - L.boardX - (d.fromBoard ? d.grabX : 0))/s;
     const ly = (py - L.boardY - (d.fromBoard ? d.grabY : 0))/s;
-    d.stone.x = clamp(lx, m, 1-m);
-    d.stone.y = clamp(ly, m, 1-m);
+    const nx = clamp(lx, m, 1-m), ny = clamp(ly, m, 1-m);
+
+    // ほかの石に かさなるか
+    const hit = overlapAt(d.stone, nx, ny, null);
+    if(hit){
+      // ひっぱってきた向き（8方向に まるめて使う）
+      const mv = Math.hypot(px - d.startX, py - d.startY);
+      const prefA = mv > 24 ? Math.atan2(py - d.startY, px - d.startX) : null;
+      const to = S.roll ? rollTarget(d.stone, nx, ny, prefA, null) : null;
+      if(to){
+        if(!d.fromBoard) stones.push(d.stone);
+        rollTo(d.stone, nx, ny, to);
+        spawnStars(px, py, S.star?3:0);
+      }else if(d.fromBoard){
+        d.stone.x = d.ox; d.stone.y = d.oy;      // もとの場所へ もどる
+        pushBack(d.stone, nx, ny);
+      }else{
+        // パレットから来た石は、置かずに もどす
+        Audio_.seBack();
+        toolEl.classList.add('drop-target');
+        setTimeout(function(){ toolEl.classList.remove('drop-target'); }, 220);
+      }
+      saveStones(); drawBoard(); startLoop();
+      return;
+    }
+
+    d.stone.x = nx; d.stone.y = ny;
     if(!d.fromBoard) stones.push(d.stone);
     bounce(d.stone);
     Audio_.sePlace();
